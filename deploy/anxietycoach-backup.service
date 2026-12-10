@@ -1,0 +1,8 @@
+# /etc/systemd/system/anxietycoach-backup.service
+[Unit]
+Description=AnxietyCoach nightly encrypted backup
+RequiresMountsFor=/mnt/acdata
+
+[Service]
+Type=oneshot
+ExecStart=/opt/anxietycoach/scripts/backup.sh

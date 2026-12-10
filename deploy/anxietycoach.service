@@ -1,0 +1,30 @@
+# /etc/systemd/system/anxietycoach.service
+[Unit]
+Description=AnxietyCoach web app
+After=network-online.target
+# The data lives on the encrypted volume; do not start until it is mounted.
+RequiresMountsFor=/mnt/acdata
+
+[Service]
+Type=simple
+User=anxietycoach
+Group=anxietycoach
+WorkingDirectory=/opt/anxietycoach
+EnvironmentFile=/etc/anxietycoach/app.env
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /opt/anxietycoach/server/index.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=anxietycoach
+# Hardening: the app can write only to its data folder.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/mnt/acdata/data
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

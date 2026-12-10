@@ -1,0 +1,12 @@
+# /etc/systemd/system/anxietycoach-backup.timer
+[Unit]
+Description=Run the AnxietyCoach backup nightly
+
+[Timer]
+# 3:15 AM server time (set the droplet to America/New_York: timedatectl set-timezone America/New_York)
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

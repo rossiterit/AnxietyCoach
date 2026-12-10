@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#2b2118">
+  <title>AnxietyCoach</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/app/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/open/base.css">
+  <link rel="stylesheet" href="/app/app.css">
+  <script type="module" src="/app/app.js"></script>
+</head>
+<body>
+  <!-- Get help sits apart from everything else and is on every screen. -->
+  <button id="get-help" class="get-help" type="button">Get help</button>
+
+  <main id="screen" aria-live="polite"></main>
+
+  <footer class="foot">
+    <button id="caregiver" class="btn btn-quiet" type="button">Caregiver</button>
+  </footer>
+
+  <!-- Screens. app.js clones these; nothing here holds personal data. -->
+  <template id="t-home">
+    <header class="crown">
+      <div class="wrap">
+        <h1 data-slot="hello">Hello</h1>
+        <p class="greeting" data-slot="greeting"></p>
+      </div>
+    </header>
+    <section class="wrap choices">
+      <button class="choice" data-ac="ac-green" data-go="meds">
+        <span class="choice-title">Take my meds</span>
+        <span class="choice-sub">See your medicines and note what you take</span>
+      </button>
+      <button class="choice" data-ac="ac-slate" data-go="feeling">
+        <span class="choice-title">How I'm feeling</span>
+        <span class="choice-sub">A quick check-in, only if you'd like</span>
+      </button>
+      <button class="choice" data-ac="ac-gold" data-go="question">
+        <span class="choice-title">I have a question</span>
+        <span class="choice-sub">Your medical plan, care providers, and links</span>
+      </button>
+      <button class="choice" data-ac="ac-plum" data-go="calmer">
+        <span class="choice-title">Help me feel calmer</span>
+        <span class="choice-sub">Breathing and other things that help</span>
+      </button>
+    </section>
+  </template>
+
+  <template id="t-soon">
+    <section class="wrap page">
+      <h1 data-slot="title"></h1>
+      <p class="lead">This part is still being set up. Everything else is right where you left it.</p>
+      <button class="btn btn-primary back" data-go="home">Back to home</button>
+    </section>
+  </template>
+
+  <template id="t-help">
+    <section class="wrap page help">
+      <h1>Getting help</h1>
+      <p class="lead">This tablet can't make calls. Use your phone, or ask Dad.</p>
+      <div class="help-list">
+        <div class="card help-item" data-ac="help">
+          <p class="when">Chest pain, trouble breathing, sudden confusion, a fall, numbness or weakness, slurred speech, or a drooping face</p>
+          <p class="do"><span class="num">911</span> <span class="txt">Call 911 now. Then tell Dad.</span></p>
+        </div>
+        <div class="card help-item" data-ac="ac-plum">
+          <p class="when">Thinking about harming yourself, not wanting to be alive, or not feeling safe</p>
+          <p class="do"><span class="num">988</span> <span class="txt">Call or text 988, any time, day or night. If you are in danger, call 911.</span></p>
+        </div>
+        <div class="card help-item" data-ac="ac-gold">
+          <p class="when">You can't keep fluids down</p>
+          <p class="do"><span class="txt">Call your doctor today. If you also feel faint or confused, call 911.</span></p>
+        </div>
+        <div class="card help-item" data-ac="ac-slate">
+          <p class="when">Anxiety feels worse or different, and none of the above</p>
+          <p class="do"><span class="txt">Call your doctor's office.</span></p>
+        </div>
+      </div>
+      <button class="btn btn-primary back" data-go="home">Back to home</button>
+    </section>
+  </template>
+
+  <template id="t-pin">
+    <section class="wrap page pin">
+      <h1>Caregiver</h1>
+      <p class="lead">Enter the caregiver PIN.</p>
+      <div class="pin-dots" data-slot="dots" aria-live="polite"></div>
+      <div class="keypad" data-slot="keypad"></div>
+      <div class="note warn hidden" data-slot="msg" role="alert"></div>
+      <button class="btn btn-secondary back" data-go="home">Cancel</button>
+    </section>
+  </template>
+
+  <template id="t-caregiver">
+    <section class="wrap page caregiver">
+      <div class="tag" data-slot="who"></div>
+      <h1>Caregiver</h1>
+
+      <div class="card panel" data-ac="ac-gold">
+        <h2>Welcome message</h2>
+        <p>Shown under the greeting on Mom's home screen.</p>
+        <label for="greeting-input">Message</label>
+        <textarea id="greeting-input" rows="2" maxlength="200"></textarea>
+        <button class="btn btn-primary" data-action="save-greeting">Save</button>
+        <div class="note hidden" data-slot="greeting-msg" role="status"></div>
+      </div>
+
+      <div class="card panel admin-only hidden" data-ac="ac-slate">
+        <h2>Tablets</h2>
+        <div data-slot="devices"></div>
+        <label for="device-name">Name for a new tablet</label>
+        <input id="device-name" value="Mom's tablet" maxlength="60">
+        <button class="btn btn-secondary" data-action="pair-code">Create pairing code</button>
+        <div class="note hidden" data-slot="pair-msg" role="status"></div>
+      </div>
+
+      <div class="card panel admin-only hidden" data-ac="ac-plum">
+        <h2>Tablet settings</h2>
+        <label for="pin-input">New caregiver PIN (4 to 8 digits)</label>
+        <input id="pin-input" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password">
+        <button class="btn btn-secondary" data-action="save-pin">Set PIN</button>
+        <label for="idle-input">Return to the home screen after this many idle minutes</label>
+        <input id="idle-input" type="number" min="2" max="120">
+        <button class="btn btn-secondary" data-action="save-idle">Save</button>
+        <div class="note hidden" data-slot="settings-msg" role="status"></div>
+      </div>
+
+      <div class="card panel" data-ac="ac-green">
+        <h2>Change history</h2>
+        <ol class="history" data-slot="history"></ol>
+      </div>
+
+      <p class="version" data-slot="version"></p>
+      <div class="row">
+        <button class="btn btn-primary" data-action="done">Done</button>
+        <button class="btn btn-quiet user-only hidden" data-action="sign-out">Sign out</button>
+      </div>
+    </section>
+  </template>
+</body>
+</html>

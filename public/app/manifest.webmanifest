@@ -1,0 +1,13 @@
+{
+  "name": "AnxietyCoach",
+  "short_name": "AnxietyCoach",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#f4ece0",
+  "theme_color": "#2b2118",
+  "icons": [
+    { "src": "/app/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
