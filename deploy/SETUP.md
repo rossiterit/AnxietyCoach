@@ -10,6 +10,16 @@ One-time setup, in order. Commands run as root on the droplet unless noted. Fill
 
 ## 1. Droplet and firewall
 
+**Using an existing droplet** (Tony's choice, 12-10): skip creating one, and check before installing:
+
+- `node -v` is 22.13 or newer (the app needs built-in SQLite). If another app pins an older Node, upgrade it or tell the build session before going on.
+- `ss -ltnp | grep 8790` prints nothing; otherwise pick a free port and set it in `app.env` and the nginx config.
+- Install only what's missing: `apt install -y cryptsetup s3cmd gnupg` (nginx, certbot, git, tmux, mosh are likely already there).
+- Leave the existing firewall rules and nginx sites alone; in step 5 **do not** remove other sites from `sites-enabled`.
+- If the droplet already sends Telegram alerts, reuse that bot in step 7.
+
+For a new droplet:
+
 - Ubuntu 24.04 LTS, smallest Basic size, region near Florida (NYC or ATL). Add your SSH key.
 - `timedatectl set-timezone America/New_York`
 - `apt update && apt upgrade -y && apt install -y git nginx certbot python3-certbot-nginx cryptsetup s3cmd gnupg tmux mosh unattended-upgrades`
@@ -62,7 +72,8 @@ curl -s http://127.0.0.1:8790/healthz      # {"ok":true,"build":"..."}
 
 1. At the registrar, add an `A` record `CARE_DOMAIN -> DROPLET_IP`. Wait until `getent hosts CARE_DOMAIN` shows it.
 2. `sed "s/CARE_DOMAIN/care.example.com/" deploy/nginx-anxietycoach.conf > /etc/nginx/sites-available/anxietycoach`
-3. `ln -s /etc/nginx/sites-available/anxietycoach /etc/nginx/sites-enabled/ && rm -f /etc/nginx/sites-enabled/default && nginx -t && systemctl reload nginx`
+3. `ln -s /etc/nginx/sites-available/anxietycoach /etc/nginx/sites-enabled/ && nginx -t && systemctl reload nginx`
+   (On a brand-new droplet you can also `rm /etc/nginx/sites-enabled/default`.)
 4. `certbot --nginx -d CARE_DOMAIN --redirect` and check `systemctl status certbot.timer`.
 
 ## 6. Sign-ins (Tony with two-factor, then Dad)
