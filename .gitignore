@@ -1,0 +1,6 @@
+node_modules/
+data/
+BUILD_ID
+*.db
+*.db-*
+.env

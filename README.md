@@ -1,0 +1,42 @@
+# AnxietyCoach
+
+Mom's everyday home base on a kiosk tablet: her meds, a gentle check-in, answers to her questions, and calming lifelines, with a calm **Get help** button on every screen. Dad edits everything from caregiver mode or his phone; Tony maintains it remotely.
+
+- Design doc: https://claude.ai/artifact/2ZNWXtsmc9cw26xHXxjT5A
+- Build plan: https://claude.ai/artifact/FA7bwTze2gRiG7jjA6warm
+- Phase 1 spec: [specs/phase-1-foundation.md](specs/phase-1-foundation.md)
+
+## Run it locally
+
+Needs Node 22.13+ and nothing else (no npm dependencies; SQLite is built into Node).
+
+```bash
+npm test
+COOKIE_SECURE=0 DATA_DIR=./data npm run user -- add tony "Tony" admin
+npm run dev            # http://localhost:8790
+```
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `server/` | Node HTTP server: sign-in, tablet pairing, caregiver PIN, settings, change history |
+| `public/open/` | The only pages reachable without signing in: sign-in and tablet pairing |
+| `public/app/` | The app shell (tablet and phone) and its service worker |
+| `scripts/` | User admin, deploy, backup/restore, health alerts |
+| `deploy/` | systemd units, nginx config, droplet setup (`SETUP.md`), tablet setup (`TABLET.md`) |
+| `test/` | `node --test` suites |
+
+## How updates reach the tablet
+
+Each deploy changes the build id. The tablet's service worker downloads the new version in the background but doesn't switch until the next wake, when the app starts a fresh session at home. If WiFi is down or the download isn't finished, it keeps the version it has.
+
+## Who can do what
+
+| | Mom (tablet) | Caregiver PIN on tablet | Dad (phone sign-in) | Tony (sign-in + two-factor) |
+| --- | --- | --- | --- | --- |
+| Use the app | yes | yes | yes | yes |
+| Edit content | her own notes and favorites (Phase 2) | yes | yes | yes |
+| Pair or remove tablets, set PIN | | | | yes |
+
+Every change is recorded in the change history with who made it and when.
