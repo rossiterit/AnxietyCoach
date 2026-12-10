@@ -1,10 +1,9 @@
 # Standing up AnxietyCoach on the droplet
 
-One-time setup, in order. Commands run as root on the droplet unless noted. Fill in:
+One-time setup, in order. Commands run as root on the droplet unless noted. The app lives at **https://care.gotkapp.com** (Tony's choice, 12-10). Fill in:
 
 | Placeholder | Meaning |
 | --- | --- |
-| `CARE_DOMAIN` | the web address, e.g. `care.example.com` |
 | `DROPLET_IP` | the droplet's public IP (SSH/mosh always use this) |
 | `YOUR-SPACES-BUCKET` | the DigitalOcean Spaces bucket for backups |
 
@@ -56,7 +55,7 @@ install -d -o anxietycoach -g anxietycoach -m 700 /mnt/acdata/data
 git clone https://github.com/rossiterit/anxietycoach /opt/anxietycoach
 cd /opt/anxietycoach && npm test
 cp deploy/app.env.example /etc/anxietycoach/app.env && chmod 600 /etc/anxietycoach/app.env
-#  edit app.env: set PUBLIC_ORIGIN=https://CARE_DOMAIN
+#  edit app.env: set PUBLIC_ORIGIN=https://care.gotkapp.com
 git rev-parse --short HEAD > BUILD_ID
 ```
 
@@ -70,11 +69,11 @@ curl -s http://127.0.0.1:8790/healthz      # {"ok":true,"build":"..."}
 
 ## 5. Domain and HTTPS
 
-1. At the registrar, add an `A` record `CARE_DOMAIN -> DROPLET_IP`. Wait until `getent hosts CARE_DOMAIN` shows it.
-2. `sed "s/CARE_DOMAIN/care.example.com/" deploy/nginx-anxietycoach.conf > /etc/nginx/sites-available/anxietycoach`
+1. At the registrar, add an `A` record `care.gotkapp.com -> DROPLET_IP`. Wait until `getent hosts care.gotkapp.com` shows it.
+2. `cp deploy/nginx-anxietycoach.conf /etc/nginx/sites-available/anxietycoach`
 3. `ln -s /etc/nginx/sites-available/anxietycoach /etc/nginx/sites-enabled/ && nginx -t && systemctl reload nginx`
    (On a brand-new droplet you can also `rm /etc/nginx/sites-enabled/default`.)
-4. `certbot --nginx -d CARE_DOMAIN --redirect` and check `systemctl status certbot.timer`.
+4. `certbot --nginx -d care.gotkapp.com --redirect` and check `systemctl status certbot.timer`.
 
 ## 6. Sign-ins (Tony with two-factor, then Dad)
 
@@ -88,7 +87,7 @@ acuser list
 
 The `admin` add walks you through adding the account to your authenticator app. There is no sign-up page.
 
-Then sign in at `https://CARE_DOMAIN`, tap **Caregiver**, and set the caregiver PIN.
+Then sign in at `https://care.gotkapp.com`, tap **Caregiver**, and set the caregiver PIN.
 
 ## 7. Telegram alerts
 

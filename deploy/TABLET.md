@@ -15,7 +15,7 @@ Install **Fully Kiosk Browser** from the Play Store, open it, and activate the P
 
 | Where | Setting | Value |
 | --- | --- | --- |
-| Web Content | Start URL | `https://CARE_DOMAIN/` |
+| Web Content | Start URL | `https://care.gotkapp.com/` |
 | Web Content | Enable JavaScript interface | **On** (lets the app report battery and charging) |
 | Web Browsing | Enable pull to refresh | Off |
 | Web Browsing | Enable navigation buttons / address bar | Off |
@@ -30,7 +30,7 @@ Install **Fully Kiosk Browser** from the Play Store, open it, and activate the P
 
 ## 4. Pair the tablet with the server
 
-1. On your laptop or phone, sign in at `https://CARE_DOMAIN`, tap **Caregiver**, then **Create pairing code** with the name "Mom's tablet".
+1. On your laptop or phone, sign in at `https://care.gotkapp.com`, tap **Caregiver**, then **Create pairing code** with the name "Mom's tablet".
 2. On the tablet, Fully opens the sign-in page. Tap **Setting up the tablet? Pair it here.** and enter the 6-digit code within 15 minutes.
 3. The tablet opens the home screen. From now on it opens straight to the app; no sign-in screens reach Mom.
 
