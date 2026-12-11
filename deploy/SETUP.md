@@ -11,7 +11,7 @@ One-time setup, in order. Commands run as root on the droplet unless noted. The 
 
 **Using an existing droplet** (Tony's choice, 12-10): skip creating one, and check before installing:
 
-- `node -v` is 22.13 or newer (the app needs built-in SQLite). If another app pins an older Node, upgrade it or tell the build session before going on.
+- Don't upgrade the droplet's shared Node (GOTK uses it). This app gets its own Node 24 side by side in `/opt/node24` (step 1a).
 - `ss -ltnp | grep 8790` prints nothing; otherwise pick a free port and set it in `app.env` and the nginx config.
 - Install only what's missing: `apt install -y cryptsetup s3cmd gnupg` (nginx, certbot, git, tmux, mosh are likely already there).
 - Leave the existing firewall rules and nginx sites alone; in step 5 **do not** remove other sites from `sites-enabled`.
@@ -20,11 +20,21 @@ One-time setup, in order. Commands run as root on the droplet unless noted. The 
 For a new droplet:
 
 - Ubuntu 24.04 LTS, smallest Basic size, region near Florida (NYC or ATL). Add your SSH key.
-- `timedatectl set-timezone America/New_York`
 - `apt update && apt upgrade -y && apt install -y git nginx certbot python3-certbot-nginx cryptsetup s3cmd gnupg tmux mosh unattended-upgrades`
-- Node 22.13 or newer (24 LTS recommended) from NodeSource. The app has **no npm dependencies**; it uses Node's built-in SQLite.
+- Node: follow step 1a too. The app has **no npm dependencies**; it uses Node's built-in SQLite, which needs Node 22.13 or newer.
 - Firewall: `ufw allow OpenSSH && ufw allow 60000:61000/udp && ufw allow 'Nginx Full' && ufw enable`
 - SSH: keys only (`PasswordAuthentication no` in `/etc/ssh/sshd_config`).
+
+## 1a. This app's own Node (side by side)
+
+```bash
+NODE_VER=v24.24.0   # any Node 24 LTS
+curl -fsSLO https://nodejs.org/dist/$NODE_VER/node-$NODE_VER-linux-x64.tar.xz
+mkdir -p /opt/node24 && tar -xJf node-$NODE_VER-linux-x64.tar.xz -C /opt/node24 --strip-components=1
+/opt/node24/bin/node -v
+```
+
+Nothing else on the droplet changes. The app finds this Node through `PATH` in `/etc/anxietycoach/app.env`, and its systemd units start `node` from that `PATH`.
 
 ## 2. Encrypted data volume
 
@@ -38,7 +48,7 @@ cryptsetup luksFormat --batch-mode "$DEV" /etc/anxietycoach/volume.key
 cryptsetup open "$DEV" acdata --key-file /etc/anxietycoach/volume.key
 mkfs.ext4 /dev/mapper/acdata
 mkdir -p /mnt/acdata
-echo "acdata $DEV /etc/anxietycoach/volume.key luks,discard" >> /etc/crypttab
+echo "acdata $DEV /etc/anxietycoach/volume.key luks,discard,nofail" >> /etc/crypttab
 echo "/dev/mapper/acdata /mnt/acdata ext4 defaults,nofail,discard 0 2" >> /etc/fstab
 systemctl daemon-reload && mount /mnt/acdata
 ```
@@ -53,7 +63,7 @@ What this protects: the volume, its snapshots, and a detached copy are unreadabl
 useradd --system --home /nonexistent --shell /usr/sbin/nologin anxietycoach
 install -d -o anxietycoach -g anxietycoach -m 700 /mnt/acdata/data
 git clone https://github.com/rossiterit/anxietycoach /opt/anxietycoach
-cd /opt/anxietycoach && npm test
+cd /opt/anxietycoach && PATH=/opt/node24/bin:$PATH npm test
 cp deploy/app.env.example /etc/anxietycoach/app.env && chmod 600 /etc/anxietycoach/app.env
 #  edit app.env: set PUBLIC_ORIGIN=https://care.gotkapp.com
 git rev-parse --short HEAD > BUILD_ID
@@ -67,11 +77,16 @@ systemctl daemon-reload && systemctl enable --now anxietycoach
 curl -s http://127.0.0.1:8790/healthz      # {"ok":true,"build":"..."}
 ```
 
+When a later change edits a file in `deploy/`, copy it to `/etc/systemd/system/` again and run `systemctl daemon-reload`. `deploy.sh` only updates the app code.
+
+The first install on care.gotkapp.com (12-11) used systemd drop-ins to point at `/opt/node24` and to set the backup time zone. The units in this repo now do both, so once they're copied over, those drop-ins can be deleted (`/etc/systemd/system/anxietycoach*.d/`).
+
 ## 5. Domain and HTTPS
 
 1. At the registrar, add an `A` record `care.gotkapp.com -> DROPLET_IP`. Wait until `getent hosts care.gotkapp.com` shows it.
-2. `cp deploy/nginx-anxietycoach.conf /etc/nginx/sites-available/anxietycoach`
-3. `ln -s /etc/nginx/sites-available/anxietycoach /etc/nginx/sites-enabled/ && nginx -t && systemctl reload nginx`
+2. `cp deploy/nginx-anxietycoach.conf /etc/nginx/sites-available/gotkapp.com-care`
+3. `ln -s /etc/nginx/sites-available/gotkapp.com-care /etc/nginx/sites-enabled/ && nginx -t && systemctl reload nginx`
+   Name it `gotkapp.com-care`, not `anxietycoach`: nginx falls back to the first enabled site in alphabetical order for unknown hostnames, and "anxietycoach" would sort ahead of GOTK's site.
    (On a brand-new droplet you can also `rm /etc/nginx/sites-enabled/default`.)
 4. `certbot --nginx -d care.gotkapp.com --redirect` and check `systemctl status certbot.timer`.
 
@@ -79,7 +94,7 @@ curl -s http://127.0.0.1:8790/healthz      # {"ok":true,"build":"..."}
 
 ```bash
 cd /opt/anxietycoach
-alias acuser='sudo -u anxietycoach env $(xargs < /etc/anxietycoach/app.env) node --disable-warning=ExperimentalWarning scripts/user.js'
+install -m 755 deploy/acuser /usr/local/sbin/acuser
 acuser add tony "Tony" admin
 acuser add dad "Dad" caregiver
 acuser list
@@ -115,7 +130,7 @@ You'll hear about: app not answering, tablet not checked in for 6 hours, tablet 
 5. Run once by hand: `/opt/anxietycoach/scripts/backup.sh`
 6. `cp deploy/anxietycoach-backup.{service,timer} /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now anxietycoach-backup.timer`
 
-Each night at about 3:15 AM: a consistent copy of the database and files, gzip, encrypted with AES-256, uploaded, and copies older than 30 days pruned. A failure sends a Telegram message.
+Each night at about 3:15 AM Eastern (set in the timer, so the droplet's UTC clock stays as is): a consistent copy of the database and files, gzip, encrypted with AES-256, uploaded, and copies older than 30 days pruned. A failure sends a Telegram message.
 
 Restore (also the Phase 4 restore test): `scripts/restore.sh` for the newest, or `scripts/restore.sh <file name>`.
 

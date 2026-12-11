@@ -3,8 +3,8 @@
 Description=Run the AnxietyCoach backup nightly
 
 [Timer]
-# 3:15 AM server time (set the droplet to America/New_York: timedatectl set-timezone America/New_York)
-OnCalendar=*-*-* 03:15:00
+# 3:15 AM Eastern, whatever the shared droplet's clock is set to
+OnCalendar=*-*-* 03:15:00 America/New_York
 RandomizedDelaySec=10m
 Persistent=true
 
