@@ -1,0 +1,9 @@
+# /etc/systemd/system/anxietycoach-health.service
+[Unit]
+Description=AnxietyCoach health check and Telegram alerts
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/anxietycoach/app.env
+# node comes from PATH in app.env (this app uses its own Node under /opt/node24)
+ExecStart=/usr/bin/env node --disable-warning=ExperimentalWarning /opt/anxietycoach/scripts/healthcheck.js

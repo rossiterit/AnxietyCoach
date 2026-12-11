@@ -1,0 +1,11 @@
+#!/bin/sh
+# Manage AnxietyCoach sign-ins as the app's own user, with its Node and settings.
+# Install: install -m 755 /opt/anxietycoach/deploy/acuser /usr/local/sbin/acuser
+# Usage:   acuser add tony "Tony" admin | acuser list | acuser password dad   (see scripts/user.js)
+set -eu
+set -a
+. /etc/anxietycoach/app.env
+set +a
+cd /opt/anxietycoach
+exec runuser -u anxietycoach -- env PATH="$PATH" DATA_DIR="$DATA_DIR" \
+  node --disable-warning=ExperimentalWarning scripts/user.js "$@"

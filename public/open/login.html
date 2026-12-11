@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Sign in · AnxietyCoach</title>
+  <link rel="stylesheet" href="/open/base.css">
+  <script type="module" src="/open/login.js"></script>
+</head>
+<body>
+  <main class="form-page">
+    <form class="card" id="form" autocomplete="on">
+      <div class="tag">AnxietyCoach</div>
+      <h1>Sign in</h1>
+      <p>For Tony and Dad.</p>
+      <label for="username">Name</label>
+      <input id="username" name="username" autocomplete="username" autocapitalize="none" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <div id="code-row" class="hidden">
+        <label for="code">6-digit code</label>
+        <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="\d{6}">
+      </div>
+      <button class="btn btn-primary" type="submit">Sign in</button>
+      <div id="msg" class="note warn hidden" role="alert"></div>
+      <div class="alt"><a href="/pair">Setting up the tablet? Pair it here.</a></div>
+    </form>
+  </main>
+</body>
+</html>
