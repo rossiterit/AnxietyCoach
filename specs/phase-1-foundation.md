@@ -23,7 +23,7 @@ Goal (from the build plan): a secure, empty app that the tablet boots into and T
 
 From the design doc's Decisions table (2026-12-10): web app in Fully Kiosk Browser Plus; Tony's DigitalOcean server with nightly backups; HTTPS only, logins for Tony and Dad, two-factor for Tony, tablet device key, encrypted files and backups, no public pages; Dad has the full app on his phone; Mom edits only her own things; no passwords in the app; launch first, doctors review safety wording after.
 
-## Choices made in this build (for Tony to confirm or change)
+## Choices made in this build (confirmed by Tony, 2026-12-11)
 
 1. **Welcome and home are one screen.** Time-of-day greeting ("Good evening") and an editable welcome line at the top, the four choices below. One fewer tap for Mom.
 2. **Idle return to home after 10 minutes** without a touch, in addition to every wake. Tony can change it (2 to 120 minutes) in Caregiver > Tablet settings.
