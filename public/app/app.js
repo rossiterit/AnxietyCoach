@@ -132,6 +132,9 @@ function renderHome() {
   const frag = clone('t-home');
   slot(frag, 'hello').textContent = timeOfDay();
   slot(frag, 'greeting').textContent = homeData.greeting;
+  if (homeData.todosShared > 0) {
+    frag.querySelector('.home-extra').append(h('button.btn.btn-secondary', { type: 'button', dataset: { go: 'mytodos' } }, 'My to-do list'));
+  }
   return frag;
 }
 

@@ -112,7 +112,7 @@ body { padding-bottom: 1.5rem; }
   font: inherit; color: var(--ink); text-align: left; cursor: pointer; width: 100%;
   display: flex; gap: 1.1rem; align-items: flex-start; border-width: 2px; border-top-width: 6px;
 }
-.med .check {
+.med .check, .todo .check {
   flex: none; width: 2.6rem; height: 2.6rem; border: 3px solid var(--line); border-radius: 12px; background: var(--lift);
   display: flex; align-items: center; justify-content: center; font-size: 1.6rem; font-weight: 700; margin-top: .2rem;
 }
@@ -243,3 +243,19 @@ input[type=tel], input[type=datetime-local] { font: inherit; width: 100%; paddin
 .low-list li { padding: .4rem 0; border-bottom: 1px solid var(--line); }
 button.link { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
 .own-bottle h3 { margin-top: 1.2rem; }
+
+/* Sleep, GAD-7, to-do list (Phase 2c) */
+.sleep-choices, .gad7-choices { display: grid; gap: .8rem; margin: 1.2rem 0; max-width: 34rem; }
+.sleep-btn, .gad7-btn { text-align: left; justify-content: flex-start; }
+.gad7-btn[aria-pressed="true"] { border-color: var(--ac-slate); background: var(--lift); }
+.gad7-q { font-size: 2rem; margin-top: .4rem; }
+.gad7-offer { margin: 1rem 0; }
+.gad7-detail summary { cursor: pointer; color: var(--muted); }
+.todo-list { display: grid; gap: .8rem; margin: 1rem 0; }
+.card.todo { display: flex; gap: 1rem; align-items: flex-start; text-align: left; font: inherit; color: inherit; cursor: pointer; width: 100%; }
+.todo-body { display: flex; flex-direction: column; gap: .2rem; }
+.todo-title { font-family: var(--serif); font-size: 1.35rem; font-weight: 600; }
+.todo[aria-pressed="true"] .todo-title { text-decoration: line-through; color: var(--muted); }
+.todo[aria-pressed="true"] .check { background: var(--ac-green); border-color: var(--ac-green); color: var(--lift); }
+.todo[aria-pressed="true"] .check::after { content: "✓"; }
+.todo .check { flex: none; }

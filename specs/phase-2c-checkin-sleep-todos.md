@@ -42,3 +42,11 @@ Skip on every question; Mom is never pushed; no streaks, scores shown to Mom as 
 4. **Mom and the to-do list.**
    - **R: Each item has a "Mom can see this" switch, off by default.** Nothing reaches her until you turn it on. When at least one item is shared, "My to-do list" appears as a quiet button under "My log", and she can tick off shared items herself.
    - Or: one switch for the whole list.
+
+## Decisions locked (Tony, 2026-12-12: "Yes, all recommended")
+
+1. GAD-7 offered once a week, optional, at the end of a check-in (not on a check-in of 8 or more); "Not now" holds it off for a day. 2. Mom never sees her score; Dad and Tony see scores, ranges, and her answers under Caregiver > Anxiety scale and sleep. 3. Sleep asked on the first check-in of the day, right after the 0 to 10 level. 4. Each to-do item has a "Mom can see this" switch, off by default; "My to-do list" shows on her home only once something is shared.
+
+## Build notes
+
+Sleep and GAD-7 answers are saved inside the check-in's log entry (no new log type). Migration 5 adds the `todos` table with Tony's four starter items, all hidden from Mom.
