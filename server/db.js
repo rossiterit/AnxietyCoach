@@ -159,6 +159,31 @@ const MIGRATIONS = [
     WHERE title = 'A Balance meditation'
       AND steps_json = '["Pick up your phone.","Open the Balance app.","Choose a meditation you like.","Press play, and let it guide you."]';
   `,
+  // Supply counts and dose limits (Phase 2b).
+  // A medicine can share a bottle with another (alprazolam 0.25 mg and 0.5 mg = 2 tablets): it then
+  // uses that one's count, unit, warn point, and limits, and only its own "each dose uses".
+  `
+  ALTER TABLE medications ADD COLUMN track_supply INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE medications ADD COLUMN unit TEXT NOT NULL DEFAULT 'tablets';
+  ALTER TABLE medications ADD COLUMN per_dose REAL NOT NULL DEFAULT 1;
+  ALTER TABLE medications ADD COLUMN warn_at REAL;
+  ALTER TABLE medications ADD COLUMN max_per_day INTEGER;
+  ALTER TABLE medications ADD COLUMN min_hours REAL;
+  ALTER TABLE medications ADD COLUMN shares_with INTEGER;
+  ALTER TABLE medications ADD COLUMN low_alerted INTEGER NOT NULL DEFAULT 0;
+
+  -- 'set' = a counted number (start, or a correction); 'add' = a refill. Uses come from the log.
+  CREATE TABLE supply_events (
+    id INTEGER PRIMARY KEY,
+    med_id INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('set', 'add')),
+    amount REAL NOT NULL,
+    at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    entered_by_name TEXT NOT NULL,
+    removed_at TEXT
+  );
+  CREATE INDEX supply_events_med ON supply_events(med_id, id);
+  `,
 ];
 
 export function openDb(dataDir) {

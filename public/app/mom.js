@@ -1,6 +1,6 @@
 // Mom's screens: meds, the check-in, lifelines, her notes and questions, her log, and Get help.
 // Tone: the app offers, she chooses. Skip and back are always there. No scores, no nagging.
-import { api, tap, undoBatch, undoEntry, newId, fmtTime, fmtDay, fmtWhen, dayKey, h, Offline } from './lib.js';
+import { api, tap, undoBatch, undoEntry, newId, fmtTime, fmtDay, fmtWhen, dayKey, hoursText, h, Offline } from './lib.js';
 
 const UNDO_MS = 2 * 60_000;
 
@@ -73,6 +73,26 @@ export function momScreens(ctx) {
     return root;
   }
 
+  // The plan Dad or Tony set (times a day, hours apart), as plain facts. Never blocks her.
+  function planNotes(m, now = Date.now()) {
+    const { maxPerDay, minHours } = m.limits || {};
+    if (!maxPerDay && !minHours) return [];
+    const times = (m.recentTaken || []).map((t) => Date.parse(t)).filter((t) => t <= now).sort((a, b) => b - a);
+    const notes = [];
+    if (minHours && times[0] && now - times[0] < minHours * 3_600_000) {
+      const next = times[0] + minHours * 3_600_000;
+      const when = dayKey(next) === dayKey(now) ? fmtTime(next) : `tomorrow at ${fmtTime(next)}`;
+      notes.push(`Last taken ${fmtTime(times[0])}. Dad's plan says at least ${hoursText(minHours)} apart, so ${when}.`);
+    }
+    if (maxPerDay) {
+      const today = times.filter((t) => dayKey(t) === dayKey(now)).length;
+      if (today >= maxPerDay) {
+        notes.push(`Taken ${today === 1 ? 'once' : today === 2 ? 'twice' : `${today} times`} today. Dad's plan says at most ${maxPerDay === 1 ? 'once' : maxPerDay === 2 ? 'twice' : `${maxPerDay} times`} a day.`);
+      }
+    }
+    return notes;
+  }
+
   function medsConfirm({ meds: chosen }) {
     const yes = h('button.btn.btn-primary.big', {
       type: 'button',
@@ -92,7 +112,12 @@ export function momScreens(ctx) {
       h('h1', "You're about to take"),
       h('div.confirm-list', chosen.map((m) => h('div.card.confirm-item', { dataset: { ac: 'ac-green' } },
         h('p.med-name', m.name, m.dose ? h('span.med-dose', ` ${m.dose}`) : null),
-        h('p.med-last', m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : 'Not noted yet'),
+        ...((notes) => [
+          // The plan note already says when it was last taken; don't say it twice.
+          notes.some((n) => n.startsWith('Last taken')) ? null
+            : h('p.med-last', m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : 'Not noted yet'),
+          notes.map((n) => h('p.plan-note', n)),
+        ])(planNotes(m)),
       ))),
       h('div.row.wrap-row', yes, h('button.btn.btn-secondary', { type: 'button', onclick: () => show('meds') }, 'Go back')),
     );

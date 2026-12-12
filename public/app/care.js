@@ -1,6 +1,6 @@
 // Caregiver screens: Dad's phone home, and editing for meds, lifelines, phone numbers, check-in
 // choices, and log corrections. Large, forgiving forms: one item per screen, a clear Save and Cancel.
-import { api, fmtTime, fmtDay, fmtWhen, toWall, fromWall, dayKey, h } from './lib.js';
+import { api, fmtTime, fmtDay, fmtWhen, toWall, fromWall, dayKey, hoursText, h } from './lib.js';
 import { describeEntry } from './mom.js';
 
 export function careScreens(ctx) {
@@ -26,9 +26,11 @@ export function careScreens(ctx) {
   // ---------------- caregiver home ----------------
   async function carehome() {
     const today = h('ul.log-list', h('li.muted', 'Loading…'));
+    const low = h('div.card.panel.hidden', { dataset: { ac: 'ac-gold' } });
     const root = page(
       h('div.tag', `Signed in: ${state.me.name}`),
       h('h1', state.me.kind === 'user' ? `Hello, ${state.me.name.split(' ')[0]}` : 'Caregiver'),
+      low,
       h('div.card.panel', { dataset: { ac: 'ac-green' } },
         h('h2', "Today's log"), today,
         btn('See the full log', () => show('care-log'))),
@@ -50,6 +52,16 @@ export function careScreens(ctx) {
     } catch (err) {
       today.replaceChildren(h('li.muted', err.message));
     }
+    try {
+      const { items } = await api('/api/meds');
+      const running = items.filter((m) => m.supply?.low && !m.shares_with);
+      if (running.length) {
+        low.replaceChildren(h('h2', 'Running low'),
+          h('ul.low-list', running.map((m) => h('li', h('button.link', { type: 'button', onclick: () => show('care-med', { item: m }) },
+            h('strong', `${m.name} ${m.dose}`.trim()), ` · ${supplyText(m.supply)}`)))));
+        low.classList.remove('hidden');
+      }
+    } catch { /* the log above already shows any connection problem */ }
     return root;
   }
 
@@ -60,9 +72,19 @@ export function careScreens(ctx) {
 
   function logLine(e) {
     const flag = e.type === 'checkin' && e.details.redFlags?.length;
+    const early = e.type === 'med' && e.details.early;
     return h(`li.log-item.log-${e.type}${flag ? '.log-flag' : ''}`,
       h('span.log-time', fmtTime(e.at)),
-      h('span.log-what', describeEntry(e), flag ? h('strong.flag', ` · Red flag: ${e.details.redFlags.map(flagLabel).join(', ')}`) : null));
+      h('span.log-what', describeEntry(e),
+        flag ? h('strong.flag', ` · Red flag: ${e.details.redFlags.map(flagLabel).join(', ')}`) : null,
+        early ? h('strong.early', ` · Early: ${earlyText(early)}`) : null));
+  }
+
+  function earlyText(early) {
+    const parts = [];
+    if (early.hours) parts.push(`plan says ${hoursText(early.hours.minHours)} apart, last was ${fmtTime(early.hours.last)}`);
+    if (early.day) parts.push(`number ${early.day.count + 1} today, plan says at most ${early.day.maxPerDay}`);
+    return parts.join('; ');
   }
 
   const FLAG_LABELS = { chest_pain: 'chest pain', breathing: 'trouble breathing', confused: 'confused', fall: 'a fall', self_harm: 'thoughts of harming herself' };
@@ -141,20 +163,64 @@ export function careScreens(ctx) {
   const careMeds = () => listScreen({
     title: 'Medicines', lead: 'Mom sees these, in this order, under "Take my meds".',
     path: '/api/meds', editScreen: 'care-med', addLabel: 'Add a medicine', hideLabel: 'Stopped',
-    describe: (m) => [m.dose, m.schedule].filter(Boolean).join(' · ') + (m.lastTaken ? ` · last taken ${fmtWhen(m.lastTaken)}` : ''),
+    describe: (m) => [m.dose, m.schedule, m.supply && !m.shares_with ? supplyText(m.supply) : null].filter(Boolean).join(' · ')
+      + (m.lastTaken ? ` · last taken ${fmtWhen(m.lastTaken)}` : ''),
   });
 
-  function careMed({ item: m, draft }) {
-    const v = draft || m || {};
+  async function careMed({ item: m, draft }) {
+    // Draft values (coming back from the dose check) win over the saved medicine.
+    const val = (k, col) => (draft ? draft[k] : m?.[col]) ?? '';
+    const { items: all } = await api('/api/meds?all=1');
+    const fresh = m ? all.find((x) => x.id === m.id) || m : null;
+    const mains = all.filter((x) => !x.shares_with && x.id !== m?.id && x.active);
+    const isMain = m && all.some((x) => x.shares_with === m.id);
     const f = {
-      name: field('Name', v.name, { id: 'med-name', max: 120 }),
-      dose: field('Dose', v.dose, { id: 'med-dose', max: 120, placeholder: 'For example, 50 mg, 1 tablet' }),
-      purpose: field('What it is for', v.purpose, { id: 'med-purpose' }),
-      schedule: field('When to take it', v.schedule, { id: 'med-schedule', placeholder: 'For example, Morning, with food' }),
-      prescriber: field('Prescribed by', v.prescriber, { id: 'med-prescriber', max: 120 }),
+      name: field('Name', val('name', 'name'), { id: 'med-name', max: 120 }),
+      dose: field('Dose', val('dose', 'dose'), { id: 'med-dose', max: 120, placeholder: 'For example, 50 mg, 1 tablet' }),
+      purpose: field('What it is for', val('purpose', 'purpose'), { id: 'med-purpose' }),
+      schedule: field('When to take it', val('schedule', 'schedule'), { id: 'med-schedule', placeholder: 'For example, Morning, with food' }),
+      prescriber: field('Prescribed by', val('prescriber', 'prescriber'), { id: 'med-prescriber', max: 120 }),
     };
+    const shared = String(val('sharesWith', 'shares_with') || '');
+    const sharesWith = select('Bottle', shared,
+      [['', 'Its own bottle'], ...mains.map((x) => [String(x.id), `Same bottle as ${x.name} ${x.dose}`.trim()])], 'med-shares');
+    if (isMain) sharesWith.input.disabled = true;
+    const perDose = field('Each dose uses', String(val('perDose', 'per_dose') || 1), { id: 'med-per-dose', type: 'number', max: 6 });
+    const counted = draft ? !!draft.trackSupply : m ? !!m.track_supply : true;
+    const track = select('Count this medicine?', counted ? '1' : '0',
+      [['1', 'Yes, count it'], ['0', "Don't count (a spray, an oil)"]], 'med-track');
+    const unit = field('Counted in', val('unit', 'unit') || 'tablets', { id: 'med-unit', max: 20, placeholder: 'tablets, packets, softgels' });
+    const countNow = m ? null : field('How many are left now', val('countNow', ''), { id: 'med-count-now', type: 'number', max: 8 });
+    const warnAt = field('Warn me when down to', String(val('warnAt', 'warn_at') ?? ''), { id: 'med-warn', type: 'number', max: 8, placeholder: "Empty: a week's worth" });
+    const maxPerDay = field('At most this many times a day (optional)', String(val('maxPerDay', 'max_per_day') ?? ''), { id: 'med-max-day', type: 'number', max: 2 });
+    const minHours = field('At least this many hours apart (optional)', String(val('minHours', 'min_hours') ?? ''), { id: 'med-min-hours', type: 'number', max: 4 });
+    for (const x of [perDose, countNow, warnAt, maxPerDay, minHours]) if (x) x.input.step = 'any';
+
+    const ownBottle = h('div.own-bottle', track.el, unit.el, countNow?.el, warnAt.el,
+      h('h3', 'Plan for how often'),
+      h('p.muted.small', 'If Mom picks it sooner, she sees a plain note with these numbers ("Dad\'s plan says…") and can still note it. It shows as "Early" in the log.'),
+      maxPerDay.el, minHours.el);
+    const sharedNote = h('p.muted.small', 'The count, warning, and plan come from the medicine it shares a bottle with. Each dose still takes "Each dose uses" from that bottle.');
+    const sync = () => {
+      const isShared = !!sharesWith.input.value;
+      ownBottle.classList.toggle('hidden', isShared);
+      sharedNote.classList.toggle('hidden', !isShared);
+      const counted = track.input.value === '1';
+      for (const x of [unit, countNow, warnAt]) x?.el.classList.toggle('hidden', !counted);
+    };
+    sharesWith.input.addEventListener('change', sync);
+    track.input.addEventListener('change', sync);
+    sync();
+
     const err = errBox();
-    const values = () => Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.input.value]));
+    const values = () => ({
+      ...Object.fromEntries(Object.entries(f).map(([k, x]) => [k, x.input.value])),
+      sharesWith: sharesWith.input.value ? Number(sharesWith.input.value) : null,
+      perDose: perDose.input.value,
+      trackSupply: track.input.value === '1',
+      unit: unit.input.value, warnAt: warnAt.input.value, maxPerDay: maxPerDay.input.value, minHours: minHours.input.value,
+      ...(countNow ? { countNow: countNow.input.value } : {}),
+    });
     const save = async () => {
       try {
         if (m) {
@@ -171,13 +237,48 @@ export function careScreens(ctx) {
     };
     return page(
       h('h1', m ? 'Change a medicine' : 'Add a medicine'),
-      Object.values(f).map((x) => x.el), err,
+      Object.values(f).map((x) => x.el),
+      h('h2', 'Supply and plan'),
+      fresh?.supply && !fresh.shares_with ? supplyPanel(fresh) : null,
+      sharesWith.el, perDose.el, sharedNote, ownBottle,
+      err,
       h('div.row.wrap-row', btn('Save', save, 'btn-primary'), btn('Cancel', () => show('care-meds')),
         m ? btn(m.active ? 'Stop this medicine' : 'Start it again', async () => {
           try { await api(`/api/meds/${m.id}/${m.active ? 'stop' : 'restart'}`, { method: 'POST', body: {} }); show('care-meds'); } catch (x) { fail(err, x); }
         }) : null),
       m && m.active ? h('p.muted.small', 'Stopping takes it off Mom\'s list but keeps its history in the log.') : null,
     );
+  }
+
+  function supplyText(s) {
+    if (s.count == null) return 'not counted yet';
+    return `${s.count} ${s.unit} left${s.daysLeft != null ? `, about ${s.daysLeft} day${s.daysLeft === 1 ? '' : 's'}` : ''}`;
+  }
+
+  // The bottle right now, with a refill and a recount.
+  function supplyPanel(m) {
+    const s = m.supply;
+    const err = errBox();
+    const refill = field('New bottle: how many in it', '', { id: 'sup-add', type: 'number', max: 8 });
+    const recount = field('Counted by hand: how many left', '', { id: 'sup-set', type: 'number', max: 8 });
+    const send = (kind, input) => async () => {
+      try {
+        await api(`/api/meds/${m.id}/supply`, { method: 'POST', body: { kind, amount: input.value } });
+        show('care-med', { item: m });
+      } catch (x) { fail(err, x); }
+    };
+    return h(`div.card.panel.supply${s.low ? '.supply-low' : ''}`, { dataset: { ac: s.low ? 'ac-gold' : 'ac-green' } },
+      h('p.supply-count', s.count == null ? 'Not counted yet' : `${s.count} ${s.unit} left`),
+      h('p.muted', [
+        s.daysLeft != null ? `About ${s.daysLeft} day${s.daysLeft === 1 ? '' : 's'} left.` : null,
+        `Warns at ${s.warnAt}.`,
+        s.countedAt ? `Last counted ${fmtWhen(s.countedAt)}.` : null,
+      ].filter(Boolean).join(' ')),
+      h('div.supply-actions',
+        h('div', refill.el, btn('Add a refill', send('add', refill.input))),
+        h('div', recount.el, btn(s.count == null ? 'Save the count' : 'Correct the count', send('set', recount.input)))),
+      err,
+      h('p.muted.small', 'Refills and counts are kept in the change history and can be undone there.'));
   }
 
   // A dose change needs a second look: old and new, side by side.
