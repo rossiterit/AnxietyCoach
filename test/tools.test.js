@@ -254,3 +254,79 @@ test('the Balance lifeline opens the Balance app on the tablet; caregivers can s
   const bad = await dad('/api/lifelines', { method: 'POST', body: { title: 'Bad', kind: 'steps', steps: ['x'], appPackage: 'not a package; rm -rf' } });
   assert.equal(bad.status, 400);
 });
+
+test('supply: counts down as doses are noted, two strengths share one bottle, refill alert once', async () => {
+  const refills = () => alerts.filter((a) => a.startsWith('Time to refill'));
+  let r = await dad('/api/meds', { method: 'POST', body: {
+    name: 'Alprazolam', dose: '0.25 mg', trackSupply: true, unit: 'tablets', perDose: 1,
+    maxPerDay: 2, minHours: 6, warnAt: 17, countNow: 20,
+  } });
+  assert.equal(r.status, 200);
+  const main = r.json.item;
+  r = await dad('/api/meds', { method: 'POST', body: { name: 'Alprazolam', dose: '0.5 mg (2 tablets)', perDose: 2, sharesWith: main.id } });
+  assert.equal(r.status, 200);
+  const strong = r.json.item;
+  // No chains: a medicine can't share with one that itself shares.
+  assert.equal((await dad('/api/meds', { method: 'POST', body: { name: 'X', sharesWith: strong.id } })).status, 400);
+
+  const supply = async () => (await dad('/api/meds')).json.items.find((m) => m.id === main.id).supply;
+  assert.equal((await supply()).count, 20);
+  // Mom's tablet never gets the counts.
+  assert.equal((await tablet('/api/meds')).json.items.find((m) => m.id === main.id).supply, undefined);
+
+  r = await tablet('/api/log/meds', { method: 'POST', body: { batchId: id('b'), medIds: [main.id] } });
+  assert.equal(r.json.items[0].details.early, undefined);
+  assert.equal((await supply()).count, 19);
+  const before = refills().length;
+
+  const b2 = id('b');
+  r = await tablet('/api/log/meds', { method: 'POST', body: { batchId: b2, medIds: [strong.id] } });
+  assert.ok(r.json.items[0].details.early.hours, 'too soon after the last dose');
+  assert.equal(r.json.items[0].details.units, 2);
+  let s = await supply();
+  assert.equal(s.count, 17);
+  assert.equal(s.low, true);
+  assert.equal(refills().length, before + 1);
+  assert.match(refills().at(-1), /Alprazolam 0\.25 mg is down to 17 tablets/);
+
+  // Mom's undo puts the tablets back.
+  await tablet('/api/log/undo-batch', { method: 'POST', body: { batchId: b2 } });
+  assert.equal((await supply()).count, 19);
+  r = await tablet('/api/log/meds', { method: 'POST', body: { batchId: id('b'), medIds: [strong.id] } });
+  r = await tablet('/api/log/meds', { method: 'POST', body: { batchId: id('b'), medIds: [main.id] } });
+  assert.ok(r.json.items[0].details.early.day, 'third time today, plan says two');
+  assert.equal((await supply()).count, 16);
+  assert.equal(refills().length, before + 1, 'no repeat while still low');
+
+  // The tablet shows the plan from recent doses (both strengths count).
+  const card = (await tablet('/api/meds')).json.items.find((m) => m.id === strong.id);
+  assert.deepEqual(card.limits, { maxPerDay: 2, minHours: 6 });
+  assert.equal(card.recentTaken.length, 3);
+
+  assert.equal((await tablet(`/api/meds/${main.id}/supply`, { method: 'POST', body: { kind: 'add', amount: 30 } })).status, 403);
+  r = await dad(`/api/meds/${strong.id}/supply`, { method: 'POST', body: { kind: 'add', amount: 30 } });
+  assert.equal(r.json.supply.count, 46);
+  assert.equal(r.json.supply.low, false);
+
+  // A pill count sets the exact number; it can be undone from the change history.
+  r = await dad(`/api/meds/${main.id}/supply`, { method: 'POST', body: { kind: 'set', amount: 10 } });
+  assert.equal(r.json.supply.count, 10);
+  assert.equal(refills().length, before + 2, 'alerts again after a refill, once low');
+  const { json: { items: changes } } = await tony('/api/history');
+  const countChange = changes.find((c) => c.entity === 'supply' && c.action === 'count');
+  assert.equal((await tony(`/api/history/${countChange.id}/undo`, { method: 'POST', body: {} })).status, 200);
+  assert.equal((await supply()).count, 46);
+
+  // Editing the name from an older screen keeps the counts and limits.
+  r = await dad(`/api/meds/${main.id}`, { method: 'PUT', body: { name: 'Alprazolam (Xanax)', dose: '0.25 mg' } });
+  assert.equal(r.json.item.max_per_day, 2);
+  assert.equal(r.json.item.track_supply, 1);
+});
+
+test('dayStart finds midnight in the house time zone, across daylight saving', async () => {
+  const { dayStart } = await import('../server/tools.js');
+  assert.equal(new Date(dayStart(Date.parse('2026-12-12T15:00:00Z'), 'America/New_York')).toISOString(), '2026-12-12T05:00:00.000Z');
+  assert.equal(new Date(dayStart(Date.parse('2026-12-12T03:00:00Z'), 'America/New_York')).toISOString(), '2026-12-11T05:00:00.000Z');
+  assert.equal(new Date(dayStart(Date.parse('2026-03-08T15:00:00Z'), 'America/New_York')).toISOString(), '2026-03-08T05:00:00.000Z');
+  assert.equal(new Date(dayStart(Date.parse('2026-07-04T15:00:00Z'), 'America/New_York')).toISOString(), '2026-07-04T04:00:00.000Z');
+});

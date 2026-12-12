@@ -51,3 +51,13 @@ The recommended option is marked **R**.
 - Alprazolam limits: the label says "up to 2 times a day". Tony reports her doctor has verbally OKed every 6 hours, and 0.5 mg when anxiety is acute. Which numbers go in the app is Tony's call; the app shows whatever is entered as "Dad's plan".
 - Supplement and homeopathic limits: after Tony asks Mom what she takes.
 - Warn point: default is 7 days' supply, figured from the most she can take in a day. Tony can change it per item.
+
+## Decisions locked (Tony, 2026-12-12: "Yes, all recommended")
+
+1. Counts are seen by Dad and Tony only. 2. "Running low" on the caregiver home plus one Telegram to Tony per medicine; it re-arms only after a refill or a fresh count. 3. Alprazolam is two cards sharing one bottle and one plan. 4. Mom sees a plain note on the confirm screen and can still note the dose; it's marked "Early" in the log. 5. No Telegram for early doses.
+
+## Build notes
+
+- Migration 4 adds the count and plan fields to medications, plus a `supply_events` table (counts and refills). How many are left = last count + refills since − doses noted since (each dose takes "Each dose uses", saved on the log entry).
+- Undoing or removing a dose puts it back in the count. Counts and refills can be undone from the change history.
+- The "Early" check runs on the server when a dose is noted (a day runs midnight to midnight, Eastern). The tablet shows the plan note from recent doses it already has, so it works offline too.

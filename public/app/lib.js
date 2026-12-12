@@ -111,6 +111,12 @@ export function fmtWhen(iso) {
 
 export { dayKey };
 
+// 6 -> "6 hours", 1 -> "1 hour", 0.5 -> "30 minutes"
+export function hoursText(hours) {
+  if (hours < 1) return `${Math.round(hours * 60)} minutes`;
+  return `${hours} hour${hours === 1 ? '' : 's'}`;
+}
+
 // For <input type="datetime-local">: the house's wall-clock time, and back again.
 export function toWall(iso) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {

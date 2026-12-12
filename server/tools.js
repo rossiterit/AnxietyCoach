@@ -21,18 +21,44 @@ export const DEFAULT_CHOICES = {
   tried: ['Meds', 'A lifeline', 'Talked to someone', 'Nothing yet'],
 };
 
-const MED_FIELDS = ['name', 'dose', 'purpose', 'schedule', 'prescriber'];
+const SUPPLY_COLS = ['track_supply', 'unit', 'per_dose', 'warn_at', 'max_per_day', 'min_hours', 'shares_with'];
+const LOW_SUPPLY_DAYS = 7;              // default warn point: a week at the most she can take
 const CONTACT_FIELDS = ['name', 'role', 'phone', 'note'];
 const CONTACT_ROLES = ['doctor', 'pharmacy', 'family', 'other'];
 
 // Tables whose changes can be undone from the change history.
 const UNDOABLE = {
-  medication: { table: 'medications', cols: ['name', 'dose', 'purpose', 'schedule', 'prescriber', 'sort', 'active'] },
+  medication: { table: 'medications', cols: ['name', 'dose', 'purpose', 'schedule', 'prescriber', 'sort', 'active', ...SUPPLY_COLS] },
+  supply: { table: 'supply_events', cols: ['removed_at'] },
   lifeline: { table: 'lifelines', cols: ['title', 'kind', 'summary', 'steps_json', 'app_package', 'app_label', 'favorite', 'sort', 'active'] },
   contact: { table: 'contacts', cols: ['name', 'role', 'phone', 'note', 'sort', 'active'] },
   log: { table: 'log_entries', cols: ['at', 'details_json', 'removed_at'] },
   note: { table: 'notes', cols: ['text', 'asked_at', 'removed_at'] },
 };
+
+// Start of the day (midnight) in a time zone, as epoch ms.
+export function dayStart(ms, tz) {
+  const wallAsUtc = (t) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+      timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).formatToParts(new Date(t)).map((x) => [x.type, Number(x.value)]));
+    return { p, utc: Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) };
+  };
+  const { p } = wallAsUtc(ms);
+  const midnight = Date.UTC(p.year, p.month - 1, p.day);
+  let t = midnight - (wallAsUtc(ms).utc - Math.floor(ms / 1000) * 1000);
+  t = midnight - (wallAsUtc(t).utc - t); // again at that moment, for daylight-saving days
+  return t;
+}
+
+function num(v, { min, max, label, int = false }) {
+  if (v === '' || v == null) return null;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < min || n > max || (int && !Number.isInteger(n))) {
+    throw Object.assign(new Error(`${label} should be a ${int ? 'whole ' : ''}number from ${min} to ${max}.`), { status: 400 });
+  }
+  return n;
+}
 
 function text(v, max, { required = false, label = 'This' } = {}) {
   const s = String(v ?? '').trim();
@@ -100,45 +126,182 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
       ORDER BY at DESC LIMIT 1`, medId)?.at ?? null;
   }
 
+  // A medicine that shares a bottle uses its main medicine's count, unit, warn point, and limits.
+  function mainOf(m) {
+    return (m.shares_with && one('SELECT * FROM medications WHERE id = ?', m.shares_with)) || m;
+  }
+  function groupIds(mainId) {
+    return [mainId, ...all('SELECT id FROM medications WHERE shares_with = ?', mainId).map((r) => r.id)];
+  }
+  const marks = (ids) => ids.map(() => '?').join(', ');
+
+  function groupTimes(mainId, sinceIso, untilIso = '9999') {
+    const ids = groupIds(mainId);
+    return all(`SELECT at FROM log_entries WHERE type = 'med' AND removed_at IS NULL AND at >= ? AND at <= ?
+      AND ref_id IN (${marks(ids)}) ORDER BY at DESC`, sinceIso, untilIso, ...ids).map((r) => r.at);
+  }
+
+  function unitsUsed(mainId, sinceIso, untilIso = '9999') {
+    const ids = groupIds(mainId);
+    return one(`SELECT COALESCE(SUM(COALESCE(json_extract(details_json, '$.units'), 1)), 0) AS s FROM log_entries
+      WHERE type = 'med' AND removed_at IS NULL AND at >= ? AND at <= ? AND ref_id IN (${marks(ids)})`,
+    sinceIso, untilIso, ...ids).s;
+  }
+
+  const round = (n) => Math.round(n * 100) / 100;
+  const warnAtOf = (main) => main.warn_at ?? LOW_SUPPLY_DAYS * (main.max_per_day || 1) * main.per_dose;
+
+  // How many are left: the last count, plus refills since, minus doses noted since.
+  function supplyOf(main) {
+    if (!main.track_supply) return null;
+    const out = { count: null, unit: main.unit, warnAt: round(warnAtOf(main)), daysLeft: null, low: false, countedAt: null };
+    const set = one(`SELECT * FROM supply_events WHERE med_id = ? AND kind = 'set' AND removed_at IS NULL
+      ORDER BY id DESC LIMIT 1`, main.id);
+    if (!set) return out;
+    const added = one(`SELECT COALESCE(SUM(amount), 0) AS s FROM supply_events WHERE med_id = ? AND kind = 'add'
+      AND removed_at IS NULL AND id > ?`, main.id, set.id).s;
+    out.count = round(set.amount + added - unitsUsed(main.id, set.at));
+    out.countedAt = set.at;
+    out.low = out.count <= out.warnAt;
+    // Days left: from her real use over the last two weeks, or else the most she can take a day.
+    const since = Math.max(Date.parse(set.at), Date.now() - 14 * 86_400_000);
+    const spanDays = (Date.now() - since) / 86_400_000;
+    const used = unitsUsed(main.id, new Date(since).toISOString());
+    const rate = used > 0 && spanDays >= 1 ? used / spanDays : main.max_per_day ? main.max_per_day * main.per_dose : 0;
+    if (rate > 0) out.daysLeft = Math.max(0, Math.floor(out.count / rate));
+    return out;
+  }
+
+  // One Telegram per medicine when it reaches its warn point; again only after it's been refilled.
+  function checkLowSupply() {
+    for (const main of all('SELECT * FROM medications WHERE track_supply = 1 AND shares_with IS NULL AND active = 1')) {
+      const s = supplyOf(main);
+      if (s.count == null) continue;
+      if (s.low && !main.low_alerted) {
+        run('UPDATE medications SET low_alerted = 1 WHERE id = ?', main.id);
+        const days = s.daysLeft != null ? `, about ${s.daysLeft} day${s.daysLeft === 1 ? '' : 's'}` : '';
+        notify(`Time to refill: Mom's ${main.name}${main.dose ? ` ${main.dose}` : ''} is down to ${s.count} ${s.unit}${days}.`);
+      }
+    }
+  }
+
+  // Is a dose at this moment earlier than the plan Dad or Tony set? Looks only at doses before it.
+  function earlyCheck(main, atMs) {
+    if (!main.max_per_day && !main.min_hours) return null;
+    const times = groupTimes(main.id, new Date(atMs - 3 * 86_400_000).toISOString(), new Date(atMs).toISOString());
+    const out = {};
+    if (main.min_hours && times[0] && atMs - Date.parse(times[0]) < main.min_hours * 3_600_000) {
+      out.hours = { last: times[0], minHours: main.min_hours };
+    }
+    if (main.max_per_day) {
+      const start = dayStart(atMs, homeTimeZone());
+      const n = times.filter((t) => Date.parse(t) >= start).length;
+      if (n >= main.max_per_day) out.day = { count: n, maxPerDay: main.max_per_day };
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  function medOut(m, canEdit) {
+    const main = mainOf(m);
+    const out = {
+      ...m, active: !!m.active, lastTaken: lastTaken(m.id),
+      limits: { maxPerDay: main.max_per_day, minHours: main.min_hours },
+      // Recent doses of this medicine (any strength), so the tablet can show the plan even offline.
+      recentTaken: groupTimes(main.id, nowIso(-2 * 86_400_000)),
+    };
+    delete out.low_alerted;
+    if (canEdit) out.supply = supplyOf(main);
+    return out;
+  }
+
   route('GET', '/api/meds', 'any', (req, res, actor, url) => {
     const includeStopped = actor.canEdit && url.searchParams.get('all') === '1';
     const rows = all(`SELECT * FROM medications ${includeStopped ? '' : 'WHERE active = 1'} ORDER BY active DESC, sort, id`);
-    sendJson(res, 200, { items: rows.map((m) => ({ ...m, active: !!m.active, lastTaken: lastTaken(m.id) })) });
+    sendJson(res, 200, { items: rows.map((m) => medOut(m, actor.canEdit)) });
   });
 
-  function readMed(body) {
+  // Fields left out keep their current value (so older screens can't wipe counts or limits).
+  function readMed(body, before = {}) {
+    const has = (k) => Object.prototype.hasOwnProperty.call(body, k);
+    const pick = (k, col, read) => (has(k) ? read(body[k]) : before[col] ?? read(undefined));
     return {
       name: text(body.name, 120, { required: true, label: 'The name' }),
       dose: text(body.dose, 120, { label: 'The dose' }),
       purpose: text(body.purpose, 200, { label: 'What it is for' }),
       schedule: text(body.schedule, 200, { label: 'When to take it' }),
       prescriber: text(body.prescriber, 120, { label: 'The prescriber' }),
+      track_supply: pick('trackSupply', 'track_supply', (v) => (v ? 1 : 0)),
+      unit: pick('unit', 'unit', (v) => text(v, 20, { label: 'The unit' }) || 'tablets'),
+      per_dose: pick('perDose', 'per_dose', (v) => num(v, { min: 0.25, max: 20, label: '"Each dose uses"' }) ?? 1),
+      warn_at: pick('warnAt', 'warn_at', (v) => num(v, { min: 0, max: 100000, label: 'The warn point' })),
+      max_per_day: pick('maxPerDay', 'max_per_day', (v) => num(v, { min: 1, max: 24, int: true, label: '"Times a day"' })),
+      min_hours: pick('minHours', 'min_hours', (v) => num(v, { min: 0.25, max: 72, label: '"Hours apart"' })),
+      shares_with: pick('sharesWith', 'shares_with', (v) => (v === '' || v == null || v === 0 ? null : Number(v))),
     };
   }
 
+  function checkShare(m, selfId = null) {
+    if (m.shares_with == null) return;
+    const target = one('SELECT * FROM medications WHERE id = ?', m.shares_with);
+    if (!target || target.id === selfId || target.shares_with != null) throw new HttpError(400, 'Choose a medicine that has its own bottle.');
+    if (selfId && one('SELECT id FROM medications WHERE shares_with = ?', selfId)) {
+      throw new HttpError(400, 'Another medicine already shares this one\'s bottle.');
+    }
+  }
+
+  const MED_COLS = ['name', 'dose', 'purpose', 'schedule', 'prescriber', ...SUPPLY_COLS];
+
+  function addSupply(actor, mainId, kind, amount) {
+    const { lastInsertRowid } = run('INSERT INTO supply_events (med_id, kind, amount, entered_by_name) VALUES (?, ?, ?, ?)',
+      mainId, kind, amount, actor.name);
+    const after = mustGet('supply_events', Number(lastInsertRowid), 'count');
+    audit(actor, { entity: 'supply', entityId: after.id, action: kind === 'set' ? 'count' : 'refill', after });
+  }
+
   route('POST', '/api/meds', 'edit', async (req, res, actor) => {
-    const m = readMed(await readJson(req));
+    const body = await readJson(req);
+    const m = readMed(body);
+    checkShare(m);
+    const countNow = num(body.countNow, { min: 0, max: 100000, label: '"How many are left"' });
     const sort = (one('SELECT MAX(sort) AS s FROM medications')?.s ?? 0) + 1;
-    const { lastInsertRowid } = run(`INSERT INTO medications (name, dose, purpose, schedule, prescriber, sort)
-      VALUES (?, ?, ?, ?, ?, ?)`, m.name, m.dose, m.purpose, m.schedule, m.prescriber, sort);
+    const { lastInsertRowid } = run(`INSERT INTO medications (${MED_COLS.join(', ')}, sort)
+      VALUES (${marks(MED_COLS)}, ?)`, ...MED_COLS.map((c) => m[c]), sort);
     const after = mustGet('medications', Number(lastInsertRowid), 'medicine');
     audit(actor, { entity: 'medication', entityId: after.id, action: 'create', after });
+    if (countNow != null && after.track_supply && after.shares_with == null) addSupply(actor, after.id, 'set', countNow);
+    checkLowSupply();
     sendJson(res, 200, { item: after });
   });
 
   route('PUT', /^\/api\/meds\/(\d+)$/, 'edit', async (req, res, actor, url, match) => {
     const before = mustGet('medications', idOf(match), 'medicine');
     const body = await readJson(req);
-    const m = readMed(body);
+    const m = readMed(body, before);
+    checkShare(m, before.id);
     // A dose change needs a second look: the app shows old and new side by side first.
     if (m.dose !== before.dose && body.confirmDose !== m.dose) {
       return sendJson(res, 409, { needDoseConfirm: true, oldDose: before.dose, newDose: m.dose, name: m.name });
     }
-    run(`UPDATE medications SET name = ?, dose = ?, purpose = ?, schedule = ?, prescriber = ? WHERE id = ?`,
-      m.name, m.dose, m.purpose, m.schedule, m.prescriber, before.id);
+    run(`UPDATE medications SET ${MED_COLS.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, ...MED_COLS.map((c) => m[c]), before.id);
     const after = mustGet('medications', before.id, 'medicine');
     audit(actor, { entity: 'medication', entityId: before.id, action: m.dose !== before.dose ? 'dose-change' : 'update', before, after });
+    checkLowSupply();
     sendJson(res, 200, { item: after });
+  });
+
+  // Count the bottle ('set', after a pill count) or add a refill ('add').
+  route('POST', /^\/api\/meds\/(\d+)\/supply$/, 'edit', async (req, res, actor, url, match) => {
+    const main = mainOf(mustGet('medications', idOf(match), 'medicine'));
+    if (!main.track_supply) throw new HttpError(400, 'Turn on counting for this medicine first.');
+    const { kind, amount } = await readJson(req);
+    if (kind !== 'set' && kind !== 'add') throw new HttpError(400, 'Choose a count or a refill.');
+    const n = num(amount, { min: kind === 'add' ? 0.25 : 0, max: 100000, label: 'The number' });
+    if (n == null) throw new HttpError(400, 'Enter a number.');
+    addSupply(actor, main.id, kind, n);
+    // A refill or a fresh count re-arms the alert (an undone dose doesn't, so no repeats).
+    if (!supplyOf(main).low) run('UPDATE medications SET low_alerted = 0 WHERE id = ?', main.id);
+    checkLowSupply();
+    sendJson(res, 200, { supply: supplyOf(mustGet('medications', main.id, 'medicine')) });
   });
 
   for (const [action, active] of [['stop', 0], ['restart', 1]]) {
@@ -181,11 +344,13 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     for (const medId of ids) {
       const med = one('SELECT * FROM medications WHERE id = ?', medId);
       if (!med) continue; // removed while the tablet was offline: skip quietly
+      const early = earlyCheck(mainOf(med), Date.parse(at));
       out.push(logRow(insertLog(actor, {
         cid: `${batch}:${medId}`, type: 'med', at, refId: medId,
-        details: { name: med.name, dose: med.dose },
+        details: { name: med.name, dose: med.dose, units: med.per_dose, ...(early ? { early } : {}) },
       })));
     }
+    checkLowSupply();
     sendJson(res, 200, { items: out });
   });
 
@@ -256,6 +421,7 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     if (before.removed_at) return sendJson(res, 200, { ok: true });
     run('UPDATE log_entries SET removed_at = ? WHERE id = ?', nowIso(), before.id);
     audit(actor, { entity: 'log', entityId: before.id, action: 'undo', before, after: mustGet('log_entries', before.id, 'log entry') });
+    checkLowSupply();
     sendJson(res, 200, { ok: true });
   });
 
@@ -275,6 +441,7 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
       run('UPDATE log_entries SET removed_at = ? WHERE id = ?', nowIso(), before.id);
       audit(actor, { entity: 'log', entityId: before.id, action: 'undo', before, after: mustGet('log_entries', before.id, 'log entry') });
     }
+    checkLowSupply();
     sendJson(res, 200, { ok: true, removed: rows.length });
   });
 
@@ -286,6 +453,7 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     if (!Number.isFinite(t) || t > Date.now() + 5 * 60_000) throw new HttpError(400, 'Choose a time that has already happened.');
     run('UPDATE log_entries SET at = ? WHERE id = ?', new Date(t).toISOString(), before.id);
     audit(actor, { entity: 'log', entityId: before.id, action: 'change-time', before, after: mustGet('log_entries', before.id, 'log entry') });
+    checkLowSupply();
     sendJson(res, 200, { ok: true });
   });
 
@@ -293,6 +461,7 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     const before = mustGet('log_entries', idOf(match), 'log entry');
     run('UPDATE log_entries SET removed_at = ? WHERE id = ?', nowIso(), before.id);
     audit(actor, { entity: 'log', entityId: before.id, action: 'remove', before, after: mustGet('log_entries', before.id, 'log entry') });
+    checkLowSupply();
     sendJson(res, 200, { ok: true });
   });
 
@@ -300,6 +469,7 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     const before = mustGet('log_entries', idOf(match), 'log entry');
     run('UPDATE log_entries SET removed_at = NULL WHERE id = ?', before.id);
     audit(actor, { entity: 'log', entityId: before.id, action: 'restore', before, after: mustGet('log_entries', before.id, 'log entry') });
+    checkLowSupply();
     sendJson(res, 200, { ok: true });
   });
 
@@ -502,9 +672,10 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
       else run(`UPDATE ${spec.table} SET removed_at = ? WHERE id = ?`, nowIso(), id);
     } else {
       const sets = spec.cols.map((c) => `${c} = ?`).join(', ');
-      run(`UPDATE ${spec.table} SET ${sets} WHERE id = ?`, ...spec.cols.map((c) => target[c] ?? null), id);
+      run(`UPDATE ${spec.table} SET ${sets} WHERE id = ?`, ...spec.cols.map((c) => (c in target ? target[c] : current[c])), id);
     }
     audit(actor, { entity: change.entity, entityId: id, action: `undo ${change.action}`, before: current, after: mustGet(spec.table, id, change.entity) });
+    checkLowSupply();
     sendJson(res, 200, { ok: true });
   });
 

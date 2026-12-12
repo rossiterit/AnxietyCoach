@@ -232,3 +232,14 @@ input[type=tel], input[type=datetime-local] { font: inherit; width: 100%; paddin
   .breath-circle { width: 11rem; height: 11rem; }
   .log-by { padding-left: 0; }
 }
+
+/* Supply counts and the dose plan (Phase 2b) */
+.plan-note { font-size: 1.05rem; color: var(--ink); background: var(--paper); border-left: 4px solid var(--ac-slate); padding: .5rem .8rem; margin-top: .6rem; border-radius: 4px; }
+.log-item .early { color: var(--ac-clay, #a0522d); font-weight: 600; }
+.supply-count { font-family: var(--serif); font-size: 1.6rem; font-weight: 600; }
+.supply-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; margin-top: .8rem; }
+.supply-actions .btn { margin-top: .4rem; }
+.low-list { list-style: none; }
+.low-list li { padding: .4rem 0; border-bottom: 1px solid var(--line); }
+button.link { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+.own-bottle h3 { margin-top: 1.2rem; }
