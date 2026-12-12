@@ -47,3 +47,23 @@ If the tablet is lost or replaced: Caregiver > Tablets > **Remove**, then pair t
 - Tap **Caregiver**, enter the PIN, change the welcome message, tap **Done**. Wake again: the new message shows.
 - In your Caregiver > Tablets list, the tablet shows "last seen", battery, and "up to date".
 - Phase 1 done-test: from home, change the welcome message on your phone; lock and wake the tablet; it shows the new text.
+
+## 6. Balance on the tablet
+
+The "A Balance meditation" lifeline has an **Open Balance** button that starts the Balance app on the tablet (package `com.elevatelabs.geonosis`, through Fully's JavaScript interface, which is already on from step 3). Opening it is logged. When she presses Home, she's back at the app's home screen. Until Balance is installed, the button says it didn't open and logs nothing.
+
+1. **Leave kiosk mode for a moment.** Swipe in from the left edge, enter the kiosk exit PIN, and tap **Exit** (or turn off Kiosk Mode > Enable kiosk mode).
+2. **Install Balance.** Open the Play Store and install **Balance: Meditation & Sleep** (by Elevate Labs). The tablet needs a Google account for this. Any family account works.
+3. **Sign her in once.** Open Balance and sign in with the same account she uses on her phone, so her meditations and subscription carry over. Then open one meditation to check it plays.
+4. **Quiet its notifications.** Android Settings > Notifications > App notifications > Balance: off. The app should never nag her.
+5. **Allow it in kiosk mode.** Fully Settings > Kiosk Mode > **App Whitelist**: add `com.elevatelabs.geonosis`. Fully usually allows apps it starts on its own, but listing it makes sure.
+6. **Show the Home button.** Android Settings > Display > Navigation bar > **Buttons** (not swipe gestures), so there is a real Home button at the bottom. Her steps tell her to press it to come back.
+7. **Leave "Regain Focus After Idle Time" off** (Fully Settings, search "regain"). If it's on, Fully can cut into a long meditation.
+8. **Turn kiosk mode back on**, the same way as in step 3. If Android asks for a Home app, pick Fully and tap Always.
+
+**Check:**
+- On the tablet, tap Help me feel calmer > A Balance meditation > **Open Balance**. Balance opens.
+- Start a meditation, then press **Home**. The tablet comes back to the app's home screen, and the status bar and app list stay locked.
+- Open Balance again and press **Back** until you leave it. You land on the app's home screen.
+- Start a meditation and let the screen go dark (or press power), then wake it. Note what shows (Balance or the home screen) and tell Claude if it's confusing for her.
+- On Dad's phone, today's log shows "Lifeline: A Balance meditation" for each open.

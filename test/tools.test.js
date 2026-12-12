@@ -241,3 +241,16 @@ test('a stopped med leaves the list but keeps its history, and the stop can be u
 test('home tells the app which time zone to show', async () => {
   assert.equal((await tablet('/api/home')).json.timeZone, 'America/New_York');
 });
+
+test('the Balance lifeline opens the Balance app on the tablet; caregivers can set an app', async () => {
+  // A fresh database (the shared one had Balance edited by an earlier test).
+  const fresh = openMemoryDb().prepare("SELECT * FROM lifelines WHERE title = 'A Balance meditation'").get();
+  assert.equal(fresh.app_package, 'com.elevatelabs.geonosis');
+  assert.equal(fresh.app_label, 'Balance');
+  assert.match(fresh.steps_json, /Open Balance/);
+  const lead = await dad('/api/lifelines', { method: 'POST', body: { title: 'Music', kind: 'steps', steps: ['Listen'], appLabel: 'Spotify', appPackage: 'com.spotify.music' } });
+  assert.equal(lead.status, 200);
+  assert.equal(lead.json.item.appPackage, 'com.spotify.music');
+  const bad = await dad('/api/lifelines', { method: 'POST', body: { title: 'Bad', kind: 'steps', steps: ['x'], appPackage: 'not a package; rm -rf' } });
+  assert.equal(bad.status, 400);
+});

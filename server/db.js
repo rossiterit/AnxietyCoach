@@ -146,6 +146,19 @@ const MIGRATIONS = [
     ('Look around: 5 things', 'steps', 'Gently bring your attention to the room around you.',
       '["Look around the room.","Find 5 things you can see, and name each one to yourself.","Take your time. There is no right answer."]', 4);
   `,
+  // A lifeline can open an app on the tablet (Balance), through Fully Kiosk.
+  `
+  ALTER TABLE lifelines ADD COLUMN app_package TEXT NOT NULL DEFAULT '';
+  ALTER TABLE lifelines ADD COLUMN app_label TEXT NOT NULL DEFAULT '';
+  UPDATE lifelines SET app_package = 'com.elevatelabs.geonosis', app_label = 'Balance'
+    WHERE title = 'A Balance meditation';
+  -- Only rewrite the starter text if nobody has edited it yet.
+  UPDATE lifelines SET
+    summary = 'Start one of your meditations, right here on the tablet.',
+    steps_json = '["Tap Open Balance below.","Choose a meditation you like.","Press play, and let it guide you.","When you are done, press the Home button at the bottom of the tablet to come back here."]'
+    WHERE title = 'A Balance meditation'
+      AND steps_json = '["Pick up your phone.","Open the Balance app.","Choose a meditation you like.","Press play, and let it guide you."]';
+  `,
 ];
 
 export function openDb(dataDir) {

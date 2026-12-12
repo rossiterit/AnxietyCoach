@@ -22,14 +22,13 @@ export const DEFAULT_CHOICES = {
 };
 
 const MED_FIELDS = ['name', 'dose', 'purpose', 'schedule', 'prescriber'];
-const LIFELINE_FIELDS = ['title', 'kind', 'summary', 'steps'];
 const CONTACT_FIELDS = ['name', 'role', 'phone', 'note'];
 const CONTACT_ROLES = ['doctor', 'pharmacy', 'family', 'other'];
 
 // Tables whose changes can be undone from the change history.
 const UNDOABLE = {
   medication: { table: 'medications', cols: ['name', 'dose', 'purpose', 'schedule', 'prescriber', 'sort', 'active'] },
-  lifeline: { table: 'lifelines', cols: ['title', 'kind', 'summary', 'steps_json', 'favorite', 'sort', 'active'] },
+  lifeline: { table: 'lifelines', cols: ['title', 'kind', 'summary', 'steps_json', 'app_package', 'app_label', 'favorite', 'sort', 'active'] },
   contact: { table: 'contacts', cols: ['name', 'role', 'phone', 'note', 'sort', 'active'] },
   log: { table: 'log_entries', cols: ['at', 'details_json', 'removed_at'] },
   note: { table: 'notes', cols: ['text', 'asked_at', 'removed_at'] },
@@ -340,7 +339,10 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
 
   // ---------------- lifelines ----------------
   function lifelineOut(l) {
-    return { id: l.id, title: l.title, kind: l.kind, summary: l.summary, steps: JSON.parse(l.steps_json), favorite: !!l.favorite, active: !!l.active, sort: l.sort };
+    return {
+      id: l.id, title: l.title, kind: l.kind, summary: l.summary, steps: JSON.parse(l.steps_json),
+      appPackage: l.app_package, appLabel: l.app_label, favorite: !!l.favorite, active: !!l.active, sort: l.sort,
+    };
   }
 
   route('GET', '/api/lifelines', 'any', (req, res, actor, url) => {
@@ -348,6 +350,15 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     const rows = all(`SELECT * FROM lifelines ${includeStopped ? '' : 'WHERE active = 1'} ORDER BY active DESC, favorite DESC, sort, id`);
     sendJson(res, 200, { items: rows.map(lifelineOut) });
   });
+
+  // An Android package name like com.elevatelabs.geonosis, or nothing.
+  function readApp(body) {
+    const pkg = String(body.appPackage ?? '').trim();
+    if (pkg && !/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(pkg)) {
+      throw new HttpError(400, 'That app name should look like com.example.app.');
+    }
+    return { app_package: pkg, app_label: pkg ? text(body.appLabel, 40, { label: 'The app name' }) || 'the app' : '' };
+  }
 
   function readLifeline(body) {
     const kind = body.kind === 'breathing' ? 'breathing' : 'steps';
@@ -357,14 +368,15 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
       title: text(body.title, 80, { required: true, label: 'The title' }),
       kind, summary: text(body.summary, 200, { label: 'The short description' }),
       steps_json: JSON.stringify(steps),
+      ...readApp(body),
     };
   }
 
   route('POST', '/api/lifelines', 'edit', async (req, res, actor) => {
     const l = readLifeline(await readJson(req));
     const sort = (one('SELECT MAX(sort) AS s FROM lifelines')?.s ?? 0) + 1;
-    const { lastInsertRowid } = run('INSERT INTO lifelines (title, kind, summary, steps_json, sort) VALUES (?, ?, ?, ?, ?)',
-      l.title, l.kind, l.summary, l.steps_json, sort);
+    const { lastInsertRowid } = run(`INSERT INTO lifelines (title, kind, summary, steps_json, app_package, app_label, sort)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`, l.title, l.kind, l.summary, l.steps_json, l.app_package, l.app_label, sort);
     const after = mustGet('lifelines', Number(lastInsertRowid), 'lifeline');
     audit(actor, { entity: 'lifeline', entityId: after.id, action: 'create', after });
     sendJson(res, 200, { item: lifelineOut(after) });
@@ -373,7 +385,8 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
   route('PUT', /^\/api\/lifelines\/(\d+)$/, 'edit', async (req, res, actor, url, match) => {
     const before = mustGet('lifelines', idOf(match), 'lifeline');
     const l = readLifeline(await readJson(req));
-    run('UPDATE lifelines SET title = ?, kind = ?, summary = ?, steps_json = ? WHERE id = ?', l.title, l.kind, l.summary, l.steps_json, before.id);
+    run('UPDATE lifelines SET title = ?, kind = ?, summary = ?, steps_json = ?, app_package = ?, app_label = ? WHERE id = ?',
+      l.title, l.kind, l.summary, l.steps_json, l.app_package, l.app_label, before.id);
     const after = mustGet('lifelines', before.id, 'lifeline');
     audit(actor, { entity: 'lifeline', entityId: before.id, action: 'update', before, after });
     sendJson(res, 200, { item: lifelineOut(after) });
