@@ -1,6 +1,6 @@
 // Mom's screens: meds, the check-in, lifelines, her notes and questions, her log, and Get help.
 // Tone: the app offers, she chooses. Skip and back are always there. No scores, no nagging.
-import { api, tap, undoBatch, undoEntry, newId, fmtTime, fmtDay, fmtWhen, dayKey, hoursText, h, Offline } from './lib.js';
+import { api, tap, undoBatch, undoEntry, newId, fmtTime, fmtDay, fmtWhen, dayKey, hoursText, toWall, h, Offline } from './lib.js';
 
 const UNDO_MS = 2 * 60_000;
 
@@ -39,8 +39,155 @@ export function momScreens(ctx) {
     );
   }
 
-  // ---------------- medication ----------------
-  async function meds() {
+  // ---------------- today's pills (the checklist) ----------------
+  const justTaken = new Map(); // `${dayStart}:${medId}:${slot}` -> time, so an offline tap still shows as done
+
+  function hourOfPillDay(ms = Date.now()) {
+    const [hh, mm] = toWall(new Date(ms).toISOString()).slice(11).split(':').map(Number);
+    const h0 = hh + mm / 60;
+    return h0 < 3 ? h0 + 24 : h0;
+  }
+  const inWindow = (w, ms) => !w || (hourOfPillDay(ms) >= w[0] && hourOfPillDay(ms) < w[1]);
+  const hourLabel = (x) => { const hr = x % 24; return `${hr % 12 || 12} ${hr < 12 ? 'AM' : 'PM'}`; };
+  const windowText = (w) => `${hourLabel(w[0])} to ${hourLabel(w[1])}`;
+
+  // Which of today's doses fill which time (a dose noted from the full list fills the first open time).
+  function filledSlots(m) {
+    const out = {};
+    const untagged = m.takenToday.filter((t) => !t.slot);
+    for (const slot of m.slots.filter((x) => x !== 'prn')) {
+      const hit = m.takenToday.find((t) => t.slot === slot) || untagged.shift();
+      if (hit) out[slot] = hit.at;
+    }
+    return out;
+  }
+
+  async function meds({ noted } = {}) {
+    const root = page(h('h1', "Today's pills"), loading());
+    const data = await load('/api/meds/today', null);
+    if (!data) { root.replaceChildren(h('h1', "Today's pills"), h('p.lead', "Your medicines couldn't load right now."), backHome()); return root; }
+    const { items, windows, dayStart } = data;
+    root.replaceChildren(h('h1', "Today's pills"));
+    if (!items.length) {
+      root.append(h('p.lead', 'Your medicines will show here once Dad adds them.'), backHome());
+      return root;
+    }
+    if (noted) {
+      const bar = h('div.card.panel.noted-bar', { dataset: { ac: 'ac-green' } },
+        h('span', `Noted ${noted.name} at ${fmtTime(noted.at)}.`),
+        h('button.btn.btn-secondary.small', { type: 'button', onclick: async () => {
+          try { await undoBatch(noted.batchId); justTaken.delete(noted.key); show('meds'); } catch (err) { bar.append(h('p.note.warn', err.message)); }
+        } }, 'Undo'));
+      setTimeout(() => bar.isConnected && bar.remove(), UNDO_MS);
+      root.append(bar);
+    }
+    const order = ['morning', 'evening', 'bedtime'].sort((a, b) => Number(inWindow(windows[b])) - Number(inWindow(windows[a])));
+    for (const slot of order) {
+      const list = items.filter((m) => m.slots.includes(slot));
+      if (!list.length) continue;
+      const now = inWindow(windows[slot]);
+      root.append(h(`div.card.panel.pill-section${now ? '.pill-now' : ''}`, { dataset: { ac: now ? 'ac-green' : 'ac-slate' } },
+        h('h2', `${SLOT_LABELS[slot]}`, h('span.muted.pill-window', ` · ${windowText(windows[slot])}`)),
+        h('div.pill-list', list.map((m) => {
+          const key = `${dayStart}:${m.id}:${slot}`;
+          const at = filledSlots(m)[slot] || justTaken.get(key);
+          return pillRow(m, at ? `Taken ${fmtTime(at)}` : m.purpose, !!at, () => pillTap(m, slot, windows, key));
+        }))));
+    }
+    const prn = items.filter((m) => m.slots.includes('prn'));
+    if (prn.length) {
+      root.append(h('div.card.panel.pill-section', { dataset: { ac: 'ac-plum' } },
+        h('h2', 'As needed'),
+        h('div.pill-list', prn.map((m) => {
+          const notes = planNotes(m);
+          const next = notes.length ? notes[0].replace(/^Last taken [^.]*\. /, '') : null;
+          return pillRow(m, next || (m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : m.purpose), false, () => pillTap(m, null, windows));
+        }))));
+    }
+    const other = items.filter((m) => !m.slots.length);
+    if (other.length) {
+      root.append(h('div.card.panel.pill-section', { dataset: { ac: 'ac-slate' } },
+        h('h2', 'Other medicines'),
+        h('div.pill-list', other.map((m) => pillRow(m, m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : m.purpose, false, () => pillTap(m, null, windows))))));
+    }
+    root.append(h('div.row.wrap-row',
+      h('button.btn.btn-secondary', { type: 'button', onclick: () => show('meds-all') }, 'See all my medicines'),
+      backHome()));
+    return root;
+  }
+
+  function pillRow(m, sub, taken, onTap) {
+    const b = h('button.card.med.pill-row', { type: 'button', 'aria-pressed': String(taken), disabled: taken, dataset: { ac: 'ac-green' } },
+      h('span.check', { 'aria-hidden': 'true' }),
+      h('span.med-body',
+        h('span.med-name', m.name, m.dose ? h('span.med-dose', ` ${m.dose}`) : null),
+        sub ? h(taken ? 'span.med-last' : 'span.med-line', sub) : null));
+    if (!taken) b.addEventListener('click', onTap);
+    return b;
+  }
+
+  function pillNotes(m, slot, windows) {
+    const notes = [];
+    if (slot && !inWindow(windows[slot])) notes.push(`This is your ${SLOT_LABELS[slot].toLowerCase()} pill. Its usual time is ${windowText(windows[slot])}.`);
+    return [...notes, ...planNotes(m)];
+  }
+
+  async function logPill(m, slot, key) {
+    const batchId = newId('b');
+    await tap('/api/log/meds', { batchId, medIds: [m.id], ...(slot ? { slot } : {}) });
+    const at = new Date().toISOString();
+    if (key) justTaken.set(key, at);
+    show('meds', { noted: { batchId, name: m.name, at, key } });
+  }
+
+  async function pillTap(m, slot, windows, key) {
+    const notes = pillNotes(m, slot, windows);
+    if (notes.length) return show('pill-check', { m, slot, notes, key });
+    try { await logPill(m, slot, key); } catch (err) { show('meds'); }
+  }
+
+  function pillCheck({ m, slot, notes, key }) {
+    const yes = h('button.btn.btn-primary.big', { type: 'button', onclick: async () => {
+      yes.disabled = true;
+      try { await logPill(m, slot, key); } catch (err) { yes.disabled = false; yes.after(h('p.note.warn', err.message)); }
+    } }, 'Yes, note it now');
+    return page(
+      h('h1', 'Just so you know'),
+      h('div.card.confirm-item', { dataset: { ac: 'ac-green' } },
+        h('p.med-name', m.name, m.dose ? h('span.med-dose', ` ${m.dose}`) : null),
+        notes.map((n) => h('p.plan-note', n))),
+      h('div.row.wrap-row', yes, h('button.btn.btn-secondary', { type: 'button', onclick: () => show('meds') }, 'Not now')),
+    );
+  }
+
+  // ---------------- the "?" medicine guide (read-only, never caregiver notes) ----------------
+  async function guide({ from, params } = {}) {
+    const root = page(h('h1', 'My medicines'), loading());
+    const { items } = await load('/api/meds', { items: [] });
+    const data = await load('/api/meds/today', null);
+    const windows = data?.windows || {};
+    const back = h('button.btn.btn-primary.back', { type: 'button', onclick: () => show(from && from !== 'guide' ? from : 'home', params || {}) }, 'Back');
+    root.replaceChildren(h('h1', 'My medicines'), h('p.lead', 'What each one is for, and when you take it.'));
+    if (!items.length) root.append(h('p.lead', 'Your medicines will show here once Dad adds them.'));
+    root.append(h('div.guide-list', items.map((m) => {
+      const when = (m.slots || []).map((sl) => (sl === 'prn' ? 'As needed' : `${SLOT_LABELS[sl]} (${windows[sl] ? windowText(windows[sl]) : ''})`));
+      const plan = [];
+      if (m.limits?.minHours) plan.push(`at least ${hoursText(m.limits.minHours)} apart`);
+      if (m.limits?.maxPerDay) plan.push(`at most ${m.limits.maxPerDay === 1 ? 'once' : m.limits.maxPerDay === 2 ? 'twice' : `${m.limits.maxPerDay} times`} a day`);
+      return h('div.card.panel.guide-item', { dataset: { ac: 'ac-green' } },
+        h('p.med-name', m.name, m.dose ? h('span.med-dose', ` ${m.dose}`) : null),
+        m.purpose ? h('p', h('strong', 'For: '), m.purpose) : null,
+        h('p', h('strong', 'Dose: '), m.dose || 'as on the label'),
+        // Skip the schedule text when it only repeats the times ("As needed", "At bedtime").
+        when.length || m.schedule ? h('p', h('strong', 'When: '), [when.join(', '),
+          (m.schedule && !(m.slots || []).some((sl) => m.schedule.toLowerCase().includes(SLOT_LABELS[sl].toLowerCase()))) ? m.schedule : ''].filter(Boolean).join(' · ')) : null,
+        plan.length ? h('p', h('strong', "Dad's plan: "), plan.join(', ')) : null);
+    })), back);
+    return root;
+  }
+
+  // ---------------- all medicines (pick several, confirm once) ----------------
+  async function medsAll() {
     const root = page(h('h1', 'Your medicines'), loading());
     const { items } = await load('/api/meds', { items: [] });
     root.replaceChildren(h('h1', 'Your medicines'));
@@ -69,7 +216,7 @@ export function momScreens(ctx) {
       });
       return card;
     }));
-    root.append(list, h('div.sticky-go', go, h('button.btn.btn-secondary', { type: 'button', onclick: () => show('home') }, 'Back to home')));
+    root.append(list, h('div.sticky-go', go, h('button.btn.btn-secondary', { type: 'button', onclick: () => show('meds') }, "Back to today's pills")));
     return root;
   }
 
@@ -119,7 +266,7 @@ export function momScreens(ctx) {
           notes.map((n) => h('p.plan-note', n)),
         ])(planNotes(m)),
       ))),
-      h('div.row.wrap-row', yes, h('button.btn.btn-secondary', { type: 'button', onclick: () => show('meds') }, 'Go back')),
+      h('div.row.wrap-row', yes, h('button.btn.btn-secondary', { type: 'button', onclick: () => show('meds-all') }, 'Go back')),
     );
   }
 
@@ -690,7 +837,7 @@ export function momScreens(ctx) {
   }
 
   return {
-    meds, 'meds-confirm': medsConfirm, 'meds-noted': medsNoted,
+    meds, 'meds-all': medsAll, 'pill-check': pillCheck, guide, 'meds-confirm': medsConfirm, 'meds-noted': medsNoted,
     feeling, 'checkin-sleep': checkinSleep, gad7, 'gad7-done': gad7Done, mytodos: myTodos, 'checkin-body': checkinBody, 'checkin-triggers': checkinTriggers, 'checkin-tried': checkinTried, 'checkin-done': checkinDone,
     help, safety, calmer, lifeline, 'lifeline-noted': lifelineNoted, breathing,
     question, notes, 'note-edit': noteEdit, mylog: myLog, undone,
@@ -714,6 +861,8 @@ export const GAD7_DIFFICULTY_CHOICES = ['Not difficult at all', 'Somewhat diffic
 export function gad7Range(score) {
   return score <= 4 ? 'minimal' : score <= 9 ? 'mild' : score <= 14 ? 'moderate' : 'severe';
 }
+
+export const SLOT_LABELS = { morning: 'Morning', evening: 'Evening', bedtime: 'Bedtime', prn: 'As needed' };
 
 export const SLEEP_CHOICES = [['lt3', 'Less than 3 hours'], ['3to4', '3 to 4 hours'], ['5to6', '5 to 6 hours'], ['7to8', '7 to 8 hours'], ['gt8', 'More than 8 hours'], ['unsure', 'Not sure']];
 export const SLEEP_LABELS = Object.fromEntries(SLEEP_CHOICES);

@@ -88,6 +88,7 @@ async function show(name, params = {}) {
   if (name.startsWith('rec-') && state.me?.kind !== 'user') name = state.me?.canEdit ? 'care-records' : 'home';
   const seq = ++renderSeq;
   state.current = name;
+  state.currentParams = params;
   let node;
   try {
     if (name === 'home') node = renderHome();
@@ -101,6 +102,7 @@ async function show(name, params = {}) {
   screenEl.replaceChildren(node);
   const caregiverish = CAREGIVER_SCREENS.has(name) || name.startsWith('care') || name.startsWith('rec-');
   document.querySelector('.foot').classList.toggle('hidden', caregiverish || state.me?.kind === 'user');
+  document.getElementById('med-guide').classList.toggle('hidden', caregiverish);
   document.getElementById('view-banner').classList.toggle('hidden', !(state.viewAsMom && state.me?.canEdit));
   window.scrollTo(0, 0);
 }
@@ -110,6 +112,9 @@ screenEl.addEventListener('click', (e) => {
   if (go) show(go.dataset.go);
 });
 document.getElementById('get-help').addEventListener('click', () => show('help'));
+document.getElementById('med-guide').addEventListener('click', () => {
+  if (state.current !== 'guide') show('guide', { from: state.current, params: state.currentParams });
+});
 document.getElementById('caregiver').addEventListener('click', () => {
   // Signed-in caregivers (Dad's phone, Tony) go straight in; the tablet asks for the PIN.
   if (state.me?.canEdit) { state.viewAsMom = false; show('carehome'); } else show('pin');

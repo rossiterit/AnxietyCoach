@@ -1,7 +1,7 @@
 // Caregiver screens: Dad's phone home, and editing for meds, lifelines, phone numbers, check-in
 // choices, and log corrections. Large, forgiving forms: one item per screen, a clear Save and Cancel.
 import { api, fmtTime, fmtDay, fmtWhen, toWall, fromWall, dayKey, hoursText, h } from './lib.js';
-import { describeEntry, gad7Range, GAD7_ITEMS, GAD7_CHOICES, SLEEP_LABELS } from './mom.js';
+import { describeEntry, gad7Range, GAD7_ITEMS, GAD7_CHOICES, SLEEP_LABELS, SLOT_LABELS } from './mom.js';
 
 export function careScreens(ctx) {
   const { show, state } = ctx;
@@ -80,7 +80,8 @@ export function careScreens(ctx) {
       h('span.log-time', fmtTime(e.at)),
       h('span.log-what', describeEntry(e),
         flag ? h('strong.flag', ` · Red flag: ${e.details.redFlags.map(flagLabel).join(', ')}`) : null,
-        early ? h('strong.early', ` · Early: ${earlyText(early)}`) : null));
+        early ? h('strong.early', ` · Early: ${earlyText(early)}`) : null,
+        e.type === 'med' && e.details.offSchedule ? h('strong.early', ` · Off schedule (${SLOT_LABELS[e.details.offSchedule.slot]?.toLowerCase() || ''} pill)`) : null));
   }
 
   function earlyText(early) {
@@ -198,6 +199,12 @@ export function careScreens(ctx) {
     const maxPerDay = field('At most this many times a day (optional)', String(val('maxPerDay', 'max_per_day') ?? ''), { id: 'med-max-day', type: 'number', max: 2 });
     const minHours = field('At least this many hours apart (optional)', String(val('minHours', 'min_hours') ?? ''), { id: 'med-min-hours', type: 'number', max: 4 });
     for (const x of [perDose, countNow, warnAt, maxPerDay, minHours]) if (x) x.input.step = 'any';
+    const slotsNow = draft ? draft.slots || [] : (m?.slots || []);
+    const slotBoxes = Object.entries(SLOT_LABELS).map(([k, label]) => {
+      const box = h('input', { type: 'checkbox', id: `med-slot-${k}`, value: k, checked: slotsNow.includes(k) });
+      return { k, box, el: h('label.check-line', box, ` ${label}`) };
+    });
+    const careNote = field('Notes for Dad and Tony (Mom never sees these)', val('careNote', 'care_note'), { id: 'med-care-note', textarea: true, rows: 2, max: 2000 });
 
     const ownBottle = h('div.own-bottle', track.el, unit.el, countNow?.el, warnAt.el,
       h('h3', 'Plan for how often'),
@@ -223,6 +230,8 @@ export function careScreens(ctx) {
       trackSupply: track.input.value === '1',
       unit: unit.input.value, warnAt: warnAt.input.value, maxPerDay: maxPerDay.input.value, minHours: minHours.input.value,
       ...(countNow ? { countNow: countNow.input.value } : {}),
+      slots: slotBoxes.filter((x) => x.box.checked).map((x) => x.k),
+      careNote: careNote.input.value,
     });
     const save = async () => {
       try {
@@ -241,6 +250,10 @@ export function careScreens(ctx) {
     return page(
       h('h1', m ? 'Change a medicine' : 'Add a medicine'),
       Object.values(f).map((x) => x.el),
+      h('h2', "Times on Mom's checklist"),
+      h('div.slot-boxes', slotBoxes.map((x) => x.el)),
+      h('p.muted.small', 'Morning, Evening, and Bedtime put it on "Today\'s pills". As needed lists it at the bottom. ', h('button.link', { type: 'button', onclick: () => show('care-pill-times') }, 'Change the times of day')),
+      careNote.el,
       h('h2', 'Supply and plan'),
       fresh?.supply && !fresh.shares_with ? supplyPanel(fresh) : null,
       sharesWith.el, perDose.el, sharedNote, ownBottle,
@@ -282,6 +295,28 @@ export function careScreens(ctx) {
         h('div', recount.el, btn(s.count == null ? 'Save the count' : 'Correct the count', send('set', recount.input)))),
       err,
       h('p.muted.small', 'Refills and counts are kept in the change history and can be undone there.'));
+  }
+
+  // The windows for Morning, Evening, and Bedtime (hours in the house's time zone; 25 = 1 AM).
+  async function carePillTimes() {
+    const { windows } = await api('/api/meds/today');
+    const hours = Array.from({ length: 25 }, (_, i) => i + 3).map((x) => [String(x), `${x % 24 % 12 || 12} ${x % 24 < 12 ? 'AM' : 'PM'}${x >= 24 ? ' (next day)' : ''}`]);
+    const rows = ['morning', 'evening', 'bedtime'].map((slot) => ({
+      slot, from: select(`${SLOT_LABELS[slot]} starts`, String(windows[slot][0]), hours, `pt-${slot}-a`),
+      to: select(`${SLOT_LABELS[slot]} ends`, String(windows[slot][1]), hours, `pt-${slot}-b`),
+    }));
+    const err = errBox();
+    return page(h('h1', 'Times of day'),
+      h('p.lead', 'Outside these times, Mom sees a plain note before a pill is noted, and it shows as "Off schedule" in the log.'),
+      rows.map((r) => h('div.row.wrap-row', r.from.el, r.to.el)), err,
+      h('div.row.wrap-row',
+        btn('Save', async () => {
+          try {
+            await api('/api/settings/pill-windows', { method: 'PUT', body: Object.fromEntries(rows.map((r) => [r.slot, [Number(r.from.input.value), Number(r.to.input.value)]])) });
+            show('care-meds');
+          } catch (x) { fail(err, x); }
+        }, 'btn-primary'),
+        btn('Cancel', () => show('care-meds'))));
   }
 
   // A dose change needs a second look: old and new, side by side.
@@ -653,7 +688,7 @@ export function careScreens(ctx) {
 
   return {
     carehome, 'care-log': careLog, 'care-log-entry': careLogEntry,
-    'care-meds': careMeds, 'care-med': careMed, 'care-med-dose': careMedDose,
+    'care-meds': careMeds, 'care-pill-times': carePillTimes, 'care-med': careMed, 'care-med-dose': careMedDose,
     'care-lifelines': careLifelines, 'care-lifeline': careLifeline,
     'care-contacts': careContacts, 'care-contact': careContact,
     'care-choices': careChoices,

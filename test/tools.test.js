@@ -469,3 +469,41 @@ test('Records: questions are tagged, answered, merged; Mom sees one copy and onl
   await dad(`/api/records/questions/${b}/unmerge`, { method: 'POST', body: {} });
   assert.ok((await tablet('/api/notes')).json.items.some((n) => n.id === b));
 });
+
+test("pill checklist: times per medicine, today's doses, off-schedule flag, caregiver notes stay private", async () => {
+  const { pillDayStart } = await import('../server/tools.js');
+  // 3 AM rule: 1:30 AM belongs to the day before, 3:30 AM to the new day.
+  assert.equal(new Date(pillDayStart(Date.parse('2026-12-13T06:30:00Z'), 'America/New_York')).toISOString(), '2026-12-12T08:00:00.000Z');
+  assert.equal(new Date(pillDayStart(Date.parse('2026-12-13T08:30:00Z'), 'America/New_York')).toISOString(), '2026-12-13T08:00:00.000Z');
+
+  await tablet('/api/caregiver/exit', { method: 'POST', body: {} }); // back to Mom's view
+  let r = await dad('/api/meds', { method: 'POST', body: { name: 'Buspirone test', dose: '7.5 mg', slots: ['morning', 'evening', 'bogus'], careNote: 'Ask about tapering' } });
+  const bus = r.json.item;
+  assert.equal(bus.slots, 'morning,evening');
+  const allDay = { morning: [3, 27], evening: [3, 27], bedtime: [3, 27] };
+  const never = { morning: [3, 4], evening: [4, 5], bedtime: [5, 6] };
+  assert.equal((await dad('/api/settings/pill-windows', { method: 'PUT', body: { morning: [11, 6], evening: [17, 21], bedtime: [20, 25] } })).status, 400);
+
+  // Mom's view never carries the caregiver note; Dad's does.
+  const momMed = (await tablet('/api/meds')).json.items.find((m) => m.id === bus.id);
+  assert.equal(momMed.care_note, undefined);
+  assert.deepEqual(momMed.slots, ['morning', 'evening']);
+  assert.equal((await dad('/api/meds')).json.items.find((m) => m.id === bus.id).care_note, 'Ask about tapering');
+
+  await dad('/api/settings/pill-windows', { method: 'PUT', body: allDay });
+  r = await tablet('/api/log/meds', { method: 'POST', body: { batchId: id('b'), medIds: [bus.id], slot: 'morning' } });
+  assert.equal(r.json.items[0].details.slot, 'morning');
+  assert.equal(r.json.items[0].details.offSchedule, undefined);
+
+  await dad('/api/settings/pill-windows', { method: 'PUT', body: never });
+  r = await tablet('/api/log/meds', { method: 'POST', body: { batchId: id('b'), medIds: [bus.id], slot: 'evening' } });
+  assert.equal(r.json.items[0].details.offSchedule.slot, 'evening');
+
+  const today = (await tablet('/api/meds/today')).json;
+  const row = today.items.find((m) => m.id === bus.id);
+  assert.deepEqual(row.takenToday.map((t) => t.slot), ['morning', 'evening']);
+  assert.deepEqual(today.windows.morning, never.morning);
+  assert.equal(row.care_note, undefined);
+  await dad('/api/settings/pill-windows', { method: 'PUT', body: { morning: [6, 11], evening: [17, 21], bedtime: [20, 25] } });
+  await dad(`/api/meds/${bus.id}/stop`, { method: 'POST', body: {} });
+});

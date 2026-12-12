@@ -26,7 +26,11 @@ export const DEFAULT_CHOICES = {
   tried: ['Meds', 'A lifeline', 'Talked to someone', 'Nothing yet'],
 };
 
-const SUPPLY_COLS = ['track_supply', 'unit', 'per_dose', 'warn_at', 'max_per_day', 'min_hours', 'shares_with'];
+const SUPPLY_COLS = ['track_supply', 'unit', 'per_dose', 'warn_at', 'max_per_day', 'min_hours', 'shares_with', 'slots', 'care_note'];
+export const SLOTS = ['morning', 'evening', 'bedtime', 'prn'];
+// Hours in the house's time zone; past 24 means after midnight (25 = 1 AM).
+export const DEFAULT_WINDOWS = { morning: [6, 11], evening: [17, 21], bedtime: [20, 25] };
+const PILL_DAY_STARTS_HOUR = 3;         // a bedtime pill after midnight still counts for the night before
 const LOW_SUPPLY_DAYS = 7;              // default warn point: a week at the most she can take
 const CONTACT_FIELDS = ['name', 'role', 'phone', 'note'];
 const CONTACT_ROLES = ['doctor', 'pharmacy', 'family', 'other'];
@@ -57,6 +61,11 @@ export function dayStart(ms, tz) {
   let t = midnight - (wallAsUtc(ms).utc - Math.floor(ms / 1000) * 1000);
   t = midnight - (wallAsUtc(t).utc - t); // again at that moment, for daylight-saving days
   return t;
+}
+
+// When today's pill checklist began (3 AM in the house's time zone).
+export function pillDayStart(ms, tz) {
+  return dayStart(ms - PILL_DAY_STARTS_HOUR * 3_600_000, tz) + PILL_DAY_STARTS_HOUR * 3_600_000;
 }
 
 function num(v, { min, max, label, int = false }) {
@@ -218,7 +227,9 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
       recentTaken: groupTimes(main.id, nowIso(-2 * 86_400_000)),
     };
     delete out.low_alerted;
+    out.slots = m.slots ? m.slots.split(',') : [];
     if (canEdit) out.supply = supplyOf(main);
+    else delete out.care_note; // caregiver-only, never on Mom's screens
     return out;
   }
 
@@ -245,6 +256,8 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
       max_per_day: pick('maxPerDay', 'max_per_day', (v) => num(v, { min: 1, max: 24, int: true, label: '"Times a day"' })),
       min_hours: pick('minHours', 'min_hours', (v) => num(v, { min: 0.25, max: 72, label: '"Hours apart"' })),
       shares_with: pick('sharesWith', 'shares_with', (v) => (v === '' || v == null || v === 0 ? null : Number(v))),
+      slots: pick('slots', 'slots', (v) => (Array.isArray(v) ? SLOTS.filter((x) => v.includes(x)) : String(v ?? '').split(',').filter((x) => SLOTS.includes(x))).join(',')),
+      care_note: pick('careNote', 'care_note', (v) => text(v, 2000, { label: 'The note' })),
     };
   }
 
@@ -342,6 +355,56 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     sendJson(res, 200, { items: rows.map(logRow), undoMinutes: UNDO_MINUTES });
   });
 
+  // ---------------- daily pill checklist ----------------
+  function windows() {
+    try { return { ...DEFAULT_WINDOWS, ...JSON.parse(getSetting(db, 'pill_windows', '{}')) }; } catch { return DEFAULT_WINDOWS; }
+  }
+
+  // Is this moment inside the slot's window? Windows are hours from the pill day's midnight.
+  function inWindow(slot, atMs) {
+    const w = windows()[slot];
+    if (!w) return true;
+    const tz = homeTimeZone();
+    const day = pillDayStart(atMs, tz) - PILL_DAY_STARTS_HOUR * 3_600_000; // that pill day's midnight
+    const h = (atMs - day) / 3_600_000;
+    return h >= w[0] && h < w[1];
+  }
+
+  // A scheduled pill taken outside its usual time. As-needed medicines never count as off schedule.
+  function offSchedule(med, slot, atMs) {
+    const slots = (med.slots || '').split(',').filter(Boolean);
+    if (!slots.length || slots.includes('prn')) return null;
+    if (slot && slots.includes(slot)) return inWindow(slot, atMs) ? null : { slot, window: windows()[slot] };
+    if (slots.some((s) => inWindow(s, atMs))) return null;
+    return { slot: slots[0], window: windows()[slots[0]] };
+  }
+
+  route('GET', '/api/meds/today', 'any', (req, res, actor) => {
+    const start = pillDayStart(Date.now(), homeTimeZone());
+    const rows = all('SELECT * FROM medications WHERE active = 1 ORDER BY sort, id');
+    const items = rows.map((m) => ({
+      ...medOut(m, actor.canEdit),
+      takenToday: all(`SELECT id, client_id, at, created_at, details_json FROM log_entries WHERE type = 'med' AND ref_id = ?
+        AND removed_at IS NULL AND at >= ? ORDER BY at`, m.id, new Date(start).toISOString())
+        .map((e) => ({ id: e.id, clientId: e.client_id, at: e.at, createdAt: e.created_at, slot: JSON.parse(e.details_json).slot || null })),
+    }));
+    sendJson(res, 200, { dayStart: new Date(start).toISOString(), windows: windows(), items });
+  });
+
+  route('PUT', '/api/settings/pill-windows', 'edit', async (req, res, actor) => {
+    const body = await readJson(req);
+    const next = {};
+    for (const slot of ['morning', 'evening', 'bedtime']) {
+      const [a, b] = Array.isArray(body[slot]) ? body[slot].map(Number) : [];
+      if (!Number.isInteger(a) || !Number.isInteger(b) || a < 3 || b > 27 || b <= a) {
+        throw new HttpError(400, 'Each time needs a start before its end.');
+      }
+      next[slot] = [a, b];
+    }
+    setSetting(db, actor, 'pill_windows', JSON.stringify(next));
+    sendJson(res, 200, { windows: next });
+  });
+
   route('POST', '/api/log/meds', 'any', async (req, res, actor) => {
     const body = await readJson(req);
     const batch = clientId(body.batchId);
@@ -353,9 +416,11 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
       const med = one('SELECT * FROM medications WHERE id = ?', medId);
       if (!med) continue; // removed while the tablet was offline: skip quietly
       const early = earlyCheck(mainOf(med), Date.parse(at));
+      const slot = SLOTS.includes(body.slot) && body.slot !== 'prn' ? body.slot : null;
+      const off = offSchedule(med, slot, Date.parse(at));
       out.push(logRow(insertLog(actor, {
         cid: `${batch}:${medId}`, type: 'med', at, refId: medId,
-        details: { name: med.name, dose: med.dose, units: med.per_dose, ...(early ? { early } : {}) },
+        details: { name: med.name, dose: med.dose, units: med.per_dose, ...(slot ? { slot } : {}), ...(early ? { early } : {}), ...(off ? { offSchedule: off } : {}) },
       })));
     }
     checkLowSupply();

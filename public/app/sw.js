@@ -6,7 +6,7 @@ const ASSETS = __ASSETS__;
 const CACHE = `anxietycoach-${BUILD}`;
 const API_CACHE = 'anxietycoach-api';
 // Read-only answers kept for offline use. Writes always go to the network.
-const OFFLINE_API = ['/api/home', '/api/meds', '/api/lifelines', '/api/contacts', '/api/checkin/choices', '/api/notes', '/api/log', '/api/todos'];
+const OFFLINE_API = ['/api/home', '/api/meds', '/api/lifelines', '/api/contacts', '/api/checkin/choices', '/api/notes', '/api/log', '/api/todos', '/api/meds/today'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/open/base.css', ...ASSETS])));
