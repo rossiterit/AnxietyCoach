@@ -181,7 +181,7 @@ export function momScreens(ctx) {
         // Skip the schedule text when it only repeats the times ("As needed", "At bedtime").
         when.length || m.schedule ? h('p', h('strong', 'When: '), [when.join(', '),
           (m.schedule && !(m.slots || []).some((sl) => m.schedule.toLowerCase().includes(SLOT_LABELS[sl].toLowerCase()))) ? m.schedule : ''].filter(Boolean).join(' · ')) : null,
-        plan.length ? h('p', h('strong', "Dad's plan: "), plan.join(', ')) : null);
+        plan.length ? h('p', h('strong', "Our plan: "), plan.join(', ')) : null);
     })), back);
     return root;
   }
@@ -229,12 +229,12 @@ export function momScreens(ctx) {
     if (minHours && times[0] && now - times[0] < minHours * 3_600_000) {
       const next = times[0] + minHours * 3_600_000;
       const when = dayKey(next) === dayKey(now) ? fmtTime(next) : `tomorrow at ${fmtTime(next)}`;
-      notes.push(`Last taken ${fmtTime(times[0])}. Dad's plan says at least ${hoursText(minHours)} apart, so ${when}.`);
+      notes.push(`Last taken ${fmtTime(times[0])}. Our plan says at least ${hoursText(minHours)} apart, so ${when}.`);
     }
     if (maxPerDay) {
       const today = times.filter((t) => dayKey(t) === dayKey(now)).length;
       if (today >= maxPerDay) {
-        notes.push(`Taken ${today === 1 ? 'once' : today === 2 ? 'twice' : `${today} times`} today. Dad's plan says at most ${maxPerDay === 1 ? 'once' : maxPerDay === 2 ? 'twice' : `${maxPerDay} times`} a day.`);
+        notes.push(`Taken ${today === 1 ? 'once' : today === 2 ? 'twice' : `${today} times`} today. Our plan says at most ${maxPerDay === 1 ? 'once' : maxPerDay === 2 ? 'twice' : `${maxPerDay} times`} a day.`);
       }
     }
     return notes;
