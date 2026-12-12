@@ -10,7 +10,9 @@ const HEARTBEAT_MS = 5 * 60_000;
 
 const state = {
   me: null,            // { kind: 'device' | 'user', name, role, canEdit, isAdmin, build }
-  loadedBuild: null,   // the build this page was loaded with
+  // The build of the code actually running, from the page itself. Not /api/me: that is the
+  // server's current build, which is newer than this page until the swap at the next wake.
+  loadedBuild: document.querySelector('meta[name="ac-build"]')?.content || null,
   idleMinutes: 10,
   current: 'home',
   idleTimer: null,
@@ -439,7 +441,7 @@ async function boot() {
     state.me = { kind: 'device', canEdit: false, isAdmin: false, name: 'This tablet' };
   } else {
     state.me = me;
-    state.loadedBuild = me.build;
+    if (!state.loadedBuild || state.loadedBuild === '__BUILD__') state.loadedBuild = me.build;
   }
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
