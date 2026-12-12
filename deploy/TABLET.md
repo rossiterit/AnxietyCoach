@@ -57,8 +57,9 @@ The "A Balance meditation" lifeline has an **Open Balance** button that starts t
 3. **Sign her in once.** Open Balance and sign in with the same account she uses on her phone, so her meditations and subscription carry over. Then open one meditation to check it plays.
 4. **Quiet its notifications.** Android Settings > Notifications > App notifications > Balance: off. The app should never nag her.
 5. **Allow it in kiosk mode.** Fully Settings > Kiosk Mode > **App Whitelist**: add `com.elevatelabs.geonosis`. Fully usually allows apps it starts on its own, but listing it makes sure.
-6. **Leave "Regain Focus After Idle Time" off** (Fully Settings, search "regain"). If it's on, Fully can cut into a long meditation.
-7. **Turn kiosk mode back on**, the same way as in step 3. If Android asks for a Home app, pick Fully and tap Always.
+6. **Show the Home button.** Android Settings > Display > Navigation bar > **Buttons** (not swipe gestures), so there is a real Home button at the bottom. Her steps tell her to press it to come back.
+7. **Leave "Regain Focus After Idle Time" off** (Fully Settings, search "regain"). If it's on, Fully can cut into a long meditation.
+8. **Turn kiosk mode back on**, the same way as in step 3. If Android asks for a Home app, pick Fully and tap Always.
 
 **Check:**
 - On the tablet, tap Help me feel calmer > A Balance meditation > **Open Balance**. Balance opens.
