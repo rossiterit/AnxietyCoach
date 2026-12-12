@@ -16,7 +16,7 @@ body { padding-bottom: 1.5rem; }
   color: var(--paper); border-bottom: 4px solid var(--gold);
   padding: 2.2rem 0 2rem;
 }
-.crown .wrap { padding-right: 12rem; }
+.crown .wrap { padding-right: 16rem; }
 .crown h1 { font-size: 2.4rem; }
 .crown .greeting { font-family: var(--serif); font-style: italic; font-size: 1.25rem; color: #eadcc4; margin-top: .4rem; }
 
@@ -270,3 +270,21 @@ button.link { font: inherit; color: inherit; background: none; border: 0; paddin
 .q-text { font-family: var(--serif); font-size: 1.3rem; font-weight: 600; }
 .check-line { display: flex; gap: .5rem; align-items: center; margin: .5rem 0; }
 .note-answer { display: block; margin-top: .4rem; padding: .4rem .7rem; border-left: 4px solid var(--ac-green); background: var(--paper); font-size: 1rem; }
+
+/* Today's pills and the ? guide (Phase 3c) */
+.med-guide {
+  position: fixed; top: 1rem; right: 11.5rem; z-index: 10; width: 3.4rem; height: 3.4rem; border-radius: 999px;
+  font: inherit; font-weight: 700; font-size: 1.5rem; background: var(--lift); color: var(--ac-slate);
+  border: 3px solid var(--ac-slate); cursor: pointer; box-shadow: 0 4px 14px rgba(51, 41, 31, .12);
+}
+@media (max-width: 640px) { .med-guide { right: auto; left: 1rem; } }
+.pill-section { margin: 1rem 0; }
+.pill-window { font-family: var(--sans); font-size: 1rem; font-weight: 400; }
+.pill-list { display: grid; gap: .8rem; margin-top: .6rem; }
+.pill-row[disabled] { cursor: default; opacity: 1; }
+.pill-row[aria-pressed="true"] .check { background: var(--ac-green); border-color: var(--ac-green); color: var(--lift); }
+.pill-row[aria-pressed="true"] .check::after { content: "✓"; }
+.noted-bar { display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.guide-list { display: grid; gap: .9rem; margin: 1rem 0; }
+.guide-item p { margin-top: .3rem; }
+.slot-boxes { display: flex; flex-wrap: wrap; gap: 1rem; }

@@ -38,7 +38,7 @@ The recommended option is marked **R**.
    - **R: Two cards on Mom's list**, "Alprazolam 0.25 mg (1 tablet)" and "Alprazolam 0.5 mg (2 tablets), when anxiety is strong". Both take from one bottle count and share one limit. One tap, no extra question.
    - Or: one card, and after she taps it she picks 1 or 2 tablets.
 4. **What Mom sees when she picks something before its limit allows.**
-   - **R: A plain note on the confirm screen, and she can still note it.** For example: "Last taken 9:10 AM. Dad's plan says at least 6 hours apart, so 3:10 PM." The "Yes, note them" button still works, and the entry is marked "early" in the log for Dad and Tony. Blocking would only mean doses happen without being written down.
+   - **R: A plain note on the confirm screen, and she can still note it.** For example: "Last taken 9:10 AM. Our plan says at least 6 hours apart, so 3:10 PM." The "Yes, note them" button still works, and the entry is marked "early" in the log for Dad and Tony. Blocking would only mean doses happen without being written down.
    - Or: the card is greyed out with "Next at 3:10 PM" and she can't note it until then.
    - Or: no note for Mom; Dad and Tony just see "early" in the log.
 5. **Early doses and Tony.**
@@ -48,7 +48,7 @@ The recommended option is marked **R**.
 ## Numbers needed from Tony
 
 - For each medicine: how many are left now. Prescriptions in tablets; MiraLAX in packets; chewables and softgels in pieces. The spray and lavender oil default to "Don't count".
-- Alprazolam limits: the label says "up to 2 times a day". Tony reports her doctor has verbally OKed every 6 hours, and 0.5 mg when anxiety is acute. Which numbers go in the app is Tony's call; the app shows whatever is entered as "Dad's plan".
+- Alprazolam limits: the label says "up to 2 times a day". Tony reports her doctor has verbally OKed every 6 hours, and 0.5 mg when anxiety is acute. Which numbers go in the app is Tony's call; the app shows whatever is entered as "Our plan".
 - Supplement and homeopathic limits: after Tony asks Mom what she takes.
 - Warn point: default is 7 days' supply, figured from the most she can take in a day. Tony can change it per item.
 

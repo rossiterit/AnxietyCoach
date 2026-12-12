@@ -232,6 +232,11 @@ const MIGRATIONS = [
   ALTER TABLE notes ADD COLUMN merged_into INTEGER;
   ALTER TABLE notes ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
   `,
+  // Daily pill checklist (Phase 3c): when each medicine is taken, and notes only caregivers see.
+  `
+  ALTER TABLE medications ADD COLUMN slots TEXT NOT NULL DEFAULT '';
+  ALTER TABLE medications ADD COLUMN care_note TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 export function openDb(dataDir) {
