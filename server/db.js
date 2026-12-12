@@ -75,6 +75,77 @@ const MIGRATIONS = [
   );
   CREATE INDEX attempts_bucket ON attempts(bucket, at);
   `,
+  // Phase 2: Mom's daily tools.
+  `
+  CREATE TABLE medications (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    dose TEXT NOT NULL DEFAULT '',
+    purpose TEXT NOT NULL DEFAULT '',
+    schedule TEXT NOT NULL DEFAULT '',
+    prescriber TEXT NOT NULL DEFAULT '',
+    sort INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1
+  );
+
+  -- One shared log for meds, check-ins, and lifelines. client_id makes offline replays safe.
+  CREATE TABLE log_entries (
+    id INTEGER PRIMARY KEY,
+    client_id TEXT NOT NULL UNIQUE,
+    type TEXT NOT NULL CHECK (type IN ('med', 'checkin', 'lifeline')),
+    at TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    ref_id INTEGER,
+    details_json TEXT NOT NULL DEFAULT '{}',
+    entered_by_kind TEXT NOT NULL,
+    entered_by_id INTEGER,
+    entered_by_name TEXT NOT NULL,
+    removed_at TEXT
+  );
+  CREATE INDEX log_entries_at ON log_entries(at);
+  CREATE INDEX log_entries_ref ON log_entries(type, ref_id, at);
+
+  CREATE TABLE lifelines (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('breathing', 'steps')),
+    summary TEXT NOT NULL DEFAULT '',
+    steps_json TEXT NOT NULL DEFAULT '[]',
+    favorite INTEGER NOT NULL DEFAULT 0,
+    sort INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1
+  );
+
+  -- Mom's own notes and questions for her doctor.
+  CREATE TABLE notes (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('note', 'question')),
+    text TEXT NOT NULL,
+    asked_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    removed_at TEXT
+  );
+
+  -- Phone numbers for Get help.
+  CREATE TABLE contacts (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('doctor', 'pharmacy', 'family', 'other')),
+    phone TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    sort INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1
+  );
+
+  INSERT INTO lifelines (title, kind, summary, steps_json, sort) VALUES
+    ('Slow breathing', 'breathing', 'Breathe along with a slow circle, right here on the tablet.', '[]', 1),
+    ('A Balance meditation', 'steps', 'Start one of your meditations on your phone.',
+      '["Pick up your phone.","Open the Balance app.","Choose a meditation you like.","Press play, and let it guide you."]', 2),
+    ('Notice and name it', 'steps', 'Notice what your body is doing, and call it what it is.',
+      '["Notice one thing your body is doing. Maybe your heart is fast, or your hands feel shaky.","Say it to yourself plainly: “My heart is beating fast.”","Add: “This is a feeling. It will pass.”","Do the same with the next thing you notice, if you like."]', 3),
+    ('Look around: 5 things', 'steps', 'Gently bring your attention to the room around you.',
+      '["Look around the room.","Find 5 things you can see, and name each one to yourself.","Take your time. There is no right answer."]', 4);
+  `,
 ];
 
 export function openDb(dataDir) {

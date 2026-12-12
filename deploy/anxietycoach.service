@@ -11,6 +11,8 @@ User=anxietycoach
 Group=anxietycoach
 WorkingDirectory=/opt/anxietycoach
 EnvironmentFile=/etc/anxietycoach/app.env
+# Red-flag check-in alerts go to Tony from the app itself. Optional: the app runs without it.
+EnvironmentFile=-/etc/anxietycoach/telegram.env
 # node comes from PATH in app.env (this app uses its own Node under /opt/node24)
 ExecStart=/usr/bin/env node --disable-warning=ExperimentalWarning /opt/anxietycoach/server/index.js
 Restart=always

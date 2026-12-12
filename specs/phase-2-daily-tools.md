@@ -24,9 +24,9 @@ Also in this phase (implementation, not design): meds, lifelines, and the log ar
 
 From the design doc (2026-12-10) and Phase 1: Mom edits only her own notes, questions, and favorites, never meds or doses; the app never suggests taking more, less, or something different; skip on every check-in question; no streaks, scores, reminders, or pop-ups; dose changes need the side-by-side confirm; every change records who and when, and can be undone; launch with standard 911 and 988 wording, doctors review after launch; the tablet can't call, so screens show the number and who to tell.
 
-## Choices for this phase (awaiting Tony)
+## Choices made for this phase (confirmed by Tony, 2026-12-12: all recommended)
 
-Each has a recommendation (**R**). Tony answers by number, or "all recommended".
+The recommended option (**R**) of each is locked; the alternatives are kept for the record.
 
 1. **Where the red-flag questions go in the check-in.** The design says chest pain, trouble breathing, confusion, a fall, or thoughts of harming herself open the safety step, but none of the five check-in questions asks about them.
    - **R: A short extra group on the "What are you noticing?" screen**, under a line like "Also tap if you have any of these:", with chest pain, trouble breathing, feeling confused, had a fall, and thoughts of harming myself. One screen, no extra question.
