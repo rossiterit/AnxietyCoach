@@ -208,7 +208,7 @@ export function careScreens(ctx) {
 
     const ownBottle = h('div.own-bottle', track.el, unit.el, countNow?.el, warnAt.el,
       h('h3', 'Plan for how often'),
-      h('p.muted.small', 'If Mom picks it sooner, she sees a plain note with these numbers ("Dad\'s plan says…") and can still note it. It shows as "Early" in the log.'),
+      h('p.muted.small', 'If Mom picks it sooner, she sees a plain note with these numbers ("Our plan says…") and can still note it. It shows as "Early" in the log.'),
       maxPerDay.el, minHours.el);
     const sharedNote = h('p.muted.small', 'The count, warning, and plan come from the medicine it shares a bottle with. Each dose still takes "Each dose uses" from that bottle.');
     const sync = () => {
