@@ -203,6 +203,35 @@ const MIGRATIONS = [
     ('Find a psychologist', '', 3),
     ('Get the psychiatrist''s name and phone number at The Vine', 'The psychiatrist is there once a week and is expected to meet with her about her medicines.', 4);
   `,
+  // Caregiver Records (Phase 3a): uploaded files, the medical-history timeline, and question curation.
+  `
+  CREATE TABLE files (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('insurance', 'record')),
+    label TEXT NOT NULL DEFAULT '',
+    original_name TEXT NOT NULL DEFAULT '',
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    stored_name TEXT NOT NULL UNIQUE,
+    entry_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    created_by TEXT NOT NULL,
+    removed_at TEXT
+  );
+  CREATE TABLE history_entries (
+    id INTEGER PRIMARY KEY,
+    day TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    removed_at TEXT
+  );
+  ALTER TABLE notes ADD COLUMN tag TEXT NOT NULL DEFAULT '';
+  ALTER TABLE notes ADD COLUMN answer TEXT NOT NULL DEFAULT '';
+  ALTER TABLE notes ADD COLUMN show_answer INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE notes ADD COLUMN merged_into INTEGER;
+  ALTER TABLE notes ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export function openDb(dataDir) {
