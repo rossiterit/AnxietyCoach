@@ -211,11 +211,18 @@ export function careScreens(ctx) {
     const kind = select('Type', l?.kind || 'steps', [['steps', 'Steps to follow'], ['breathing', 'Breathing guide on the tablet']], 'll-kind');
     const summary = field('Short description', l?.summary, { id: 'll-summary' });
     const steps = field('Steps (one per line)', (l?.steps || []).join('\n'), { id: 'll-steps', textarea: true, rows: 6, max: 3000 });
+    const appLabel = field('App to open on the tablet (optional)', l?.appLabel, { id: 'll-app-label', max: 40, placeholder: 'For example, Balance' });
+    const appPackage = field('Its Android package name', l?.appPackage, { id: 'll-app-pkg', max: 120, placeholder: 'For example, com.elevatelabs.geonosis' });
     const err = errBox();
-    const body = () => ({ title: title.input.value, kind: kind.input.value, summary: summary.input.value, steps: steps.input.value.split('\n') });
+    const body = () => ({
+      title: title.input.value, kind: kind.input.value, summary: summary.input.value, steps: steps.input.value.split('\n'),
+      appLabel: appLabel.input.value, appPackage: appPackage.input.value,
+    });
     return page(
       h('h1', l ? 'Change a lifeline' : 'Add a lifeline'),
-      title.el, kind.el, summary.el, steps.el, err,
+      title.el, kind.el, summary.el, steps.el, appLabel.el, appPackage.el,
+      h('p.muted.small', 'With an app set, Mom sees an "Open" button instead of "I did this", and opening it is logged. The app must also be on the tablet and in Fully\'s App Whitelist.'),
+      err,
       h('div.row.wrap-row',
         btn('Save', async () => {
           try {

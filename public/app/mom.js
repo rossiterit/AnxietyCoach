@@ -349,12 +349,49 @@ export function momScreens(ctx) {
     return btn;
   }
 
+  // Opens an app on the tablet (Balance) through Fully Kiosk's JavaScript interface, and logs it.
+  // When she comes back, the tablet wakes the app fresh at home, like any other return.
+  function openApp(l) {
+    const msg = h('p.note.warn.hidden', { role: 'status' });
+    const fully = window.fully;
+    const btn = h('button.btn.btn-primary.big', {
+      type: 'button',
+      onclick: async () => {
+        msg.classList.add('hidden');
+        if (!fully?.startApplication) {
+          msg.textContent = `${l.appLabel} opens from Mom's tablet. On this screen, follow the steps instead.`;
+          msg.classList.remove('hidden');
+          return;
+        }
+        btn.disabled = true;
+        const clientId = newId('l');
+        const r = await tap('/api/log/lifeline', { clientId, lifelineId: l.id }).catch(() => ({}));
+        try { fully.startApplication(l.appPackage); } catch { /* handled below */ }
+        // If the tablet is still showing us after a few seconds, the app didn't open.
+        setTimeout(async () => {
+          let stillHere = document.visibilityState === 'visible';
+          try { if (fully.isInForeground) stillHere = fully.isInForeground(); } catch { /* keep the guess */ }
+          if (!stillHere || !btn.isConnected) return;
+          await undoEntry(r.item?.id, clientId).catch(() => {});
+          btn.disabled = false;
+          msg.textContent = `${l.appLabel} didn't open. It may not be set up on this tablet yet. Dad or Tony can help.`;
+          msg.classList.remove('hidden');
+        }, 4000);
+      },
+    }, `Open ${l.appLabel}`);
+    return { btn, msg };
+  }
+
   function lifeline({ lifeline: l }) {
+    const app = l.appPackage ? openApp(l) : null;
     return page(
       h('h1', l.title),
       l.summary ? h('p.lead', l.summary) : null,
       h('ol.steps', l.steps.map((s) => h('li', s))),
-      h('div.row.wrap-row', didThis(l), h('button.btn.btn-secondary', { type: 'button', onclick: () => show('calmer') }, 'Back')),
+      app ? app.msg : null,
+      h('div.row.wrap-row',
+        app ? app.btn : didThis(l),
+        h('button.btn.btn-secondary', { type: 'button', onclick: () => show('calmer') }, 'Back')),
     );
   }
 
