@@ -38,7 +38,9 @@ const UNDOABLE = {
   lifeline: { table: 'lifelines', cols: ['title', 'kind', 'summary', 'steps_json', 'app_package', 'app_label', 'favorite', 'sort', 'active'] },
   contact: { table: 'contacts', cols: ['name', 'role', 'phone', 'note', 'sort', 'active'] },
   log: { table: 'log_entries', cols: ['at', 'details_json', 'removed_at'] },
-  note: { table: 'notes', cols: ['text', 'asked_at', 'removed_at'] },
+  note: { table: 'notes', cols: ['text', 'asked_at', 'removed_at', 'tag', 'answer', 'show_answer', 'merged_into'] },
+  file: { table: 'files', cols: ['label', 'removed_at'] },
+  entry: { table: 'history_entries', cols: ['day', 'title', 'body', 'removed_at'] },
   todo: { table: 'todos', cols: ['title', 'note', 'shared', 'done_at', 'done_by', 'sort', 'active'] },
 };
 
@@ -611,8 +613,13 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
 
   // ---------------- Mom's notes and questions ----------------
   route('GET', '/api/notes', 'any', (req, res) => {
-    const rows = all('SELECT id, kind, text, asked_at, created_at FROM notes WHERE removed_at IS NULL ORDER BY created_at DESC, id DESC');
-    sendJson(res, 200, { items: rows.map((n) => ({ id: n.id, kind: n.kind, text: n.text, askedAt: n.asked_at, createdAt: n.created_at })) });
+    // Mom's own list: caregivers' private questions and merged duplicates stay out of it.
+    const rows = all(`SELECT * FROM notes WHERE removed_at IS NULL AND merged_into IS NULL AND private = 0
+      ORDER BY created_at DESC, id DESC`);
+    sendJson(res, 200, { items: rows.map((n) => ({
+      id: n.id, kind: n.kind, text: n.text, askedAt: n.asked_at, createdAt: n.created_at,
+      ...(n.show_answer && n.answer ? { answer: n.answer } : {}),
+    })) });
   });
 
   route('POST', '/api/notes', 'any', async (req, res, actor) => {

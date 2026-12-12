@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ROOT } from './config.js';
 import { getSetting, setSetting, recordChange, nowIso } from './db.js';
 import { registerTools } from './tools.js';
+import { registerRecords } from './records.js';
 import { telegramNotifier } from './notify.js';
 import {
   hashSecret, verifySecret, newToken, sha256, newPairingCode, verifyTotp,
@@ -71,7 +72,7 @@ export function createApp({ db, config }) {
     return out;
   }
 
-  async function readJson(req) {
+  async function readJson(req, { max = 64 * 1024 } = {}) {
     if (!String(req.headers['content-type'] || '').startsWith('application/json')) {
       throw new HttpError(415, 'Expected JSON');
     }
@@ -79,7 +80,7 @@ export function createApp({ db, config }) {
     const chunks = [];
     for await (const chunk of req) {
       size += chunk.length;
-      if (size > 64 * 1024) throw new HttpError(413, 'Too large');
+      if (size > max) throw new HttpError(413, 'Too large');
       chunks.push(chunk);
     }
     try {
@@ -333,6 +334,7 @@ export function createApp({ db, config }) {
 
   // ---- Phase 2: Mom's daily tools ----
   registerTools({ route, db, readJson, sendJson, HttpError, audit, notify: config.notify || telegramNotifier() });
+  registerRecords({ route, db, readJson, sendJson, HttpError, audit, filesDir: config.filesDir || path.join(config.dataDir || '.', 'files') });
 
   // ---------- static files ----------
   function serveFile(res, file, { cache = 'no-cache' } = {}) {
@@ -386,6 +388,8 @@ export function createApp({ db, config }) {
           if (!actor) throw new HttpError(401, 'Please sign in.');
           if (r.access === 'edit' && !actor.canEdit) throw new HttpError(403, 'Caregiver access needed.');
           if (r.access === 'admin' && !actor.isAdmin) throw new HttpError(403, 'Only Tony can do that.');
+          // Records (insurance, medical history) open only for a signed-in person, never on the tablet.
+          if (r.access === 'records' && actor.kind !== 'user') throw new HttpError(403, "Records open only on Dad's phone or Tony's sign-in.");
         }
         return await r.handler(req, res, actor, url, match);
       }
