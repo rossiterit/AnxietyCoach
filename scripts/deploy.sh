@@ -4,6 +4,9 @@
 # The tablet keeps showing the old version until its next wake, then switches quietly.
 # If the new version fails its health check, this rolls back to the previous commit.
 set -euo pipefail
+# The app runs as its own user, so files that git writes must stay readable to it,
+# whatever umask the person running this has (a strict umask took the site down on 12-12).
+umask 022
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$APP_DIR"
 source /etc/anxietycoach/app.env
