@@ -4,33 +4,37 @@
 
 - Update Android and Samsung apps, join the home WiFi.
 - Settings > Display: brightness high, adaptive off; font size default (the app sets its own large type).
-- Settings > Notifications: turn off for everything you can.
+- Settings > Notifications > App notifications: turn off everything you can, and turn on Do not disturb.
+- Settings > Display > Screen timeout: 10 minutes. This, not Fully, decides when the screen goes dark.
 - Remove or disable apps she doesn't need.
 
 ## 2. Install Fully Kiosk Browser and buy Plus
 
-Install **Fully Kiosk Browser** from the Play Store, open it, and activate the Plus license (about $11, one-time for this device). Plus is what gives kiosk lock and remote admin.
+Install **Fully Kiosk Browser** from the Play Store, open it, and allow each permission it asks for. Then buy the Plus license ($10.99, one-time for this device). Plus is what gives kiosk lock and remote admin.
 
-## 3. Fully settings (Settings inside Fully)
+The purchase is in Fully's **side menu** (swipe in from the left edge), not inside Settings. You can pay through Google Play or Paddle. It activates right away, tied to the device ID, with no key to enter. You can also buy it on a laptop from [Fully's license page](https://www.fully-kiosk.com/docs/en/legal/fully-plus-license) with the tablet's device ID.
+
+## 3. Fully settings (left-edge swipe > Settings)
+
+If a setting has moved, use the search at the top of Fully's Settings.
 
 | Where | Setting | Value |
 | --- | --- | --- |
 | Web Content | Start URL | `https://care.gotkapp.com/` |
-| Web Content | Enable JavaScript interface | **On** (lets the app report battery and charging) |
+| Advanced Web Settings | Enable JavaScript Interface | **On** (lets the app report battery and charging) |
 | Web Browsing | Enable pull to refresh | Off |
-| Web Browsing | Enable navigation buttons / address bar | Off |
+| Toolbars and Appearance | Address bar, navigation bar, action bar | Off |
 | Web Zoom and Scaling | Enable zoom | Off |
 | Device Management | Keep screen on | Off (she wakes it by pressing the button) |
-| Device Management | Screen off timer | 10 to 15 minutes, so it doesn't go dark mid-step |
 | Device Management | Launch on boot | On |
-| Kiosk Mode (Plus) | Enable kiosk mode | On, with a Kiosk exit PIN that only you and Dad know |
+| Kiosk Mode (Plus) | Enable kiosk mode | On, with a Kiosk exit PIN that only you and Dad know. Set this last. When Android asks for a Home app, pick Fully and tap Always. |
 | Kiosk Mode | Disable status bar / volume / power long-press | On |
 | Remote Administration (Plus) | Enable remote admin | On, with a strong password; use from home network or Fully Cloud |
-| Other Settings | Reload on screen on | Off (the app starts fresh on its own and keeps her offline copy) |
+| Web Auto Reload | Reload on screen on | Off (the app starts fresh on its own and keeps her offline copy) |
 
 ## 4. Pair the tablet with the server
 
-1. On your laptop or phone, sign in at `https://care.gotkapp.com`, tap **Caregiver**, then **Create pairing code** with the name "Mom's tablet".
+1. On your laptop or phone, sign in at `https://care.gotkapp.com`, tap **Caregiver**, then **Create pairing code** with the name "Mom's tablet". While you're there, set the **caregiver PIN** under Tablet settings. The tablet's Caregiver button won't work until one is set.
 2. On the tablet, Fully opens the sign-in page. Tap **Setting up the tablet? Pair it here.** and enter the 6-digit code within 15 minutes.
 3. The tablet opens the home screen. From now on it opens straight to the app; no sign-in screens reach Mom.
 
@@ -39,6 +43,7 @@ If the tablet is lost or replaced: Caregiver > Tablets > **Remove**, then pair t
 ## 5. Check
 
 - Lock and wake the tablet: it returns to the home screen.
+- Try the status bar, Home, Back and holding power: each does nothing or returns to the app. Restart (Fully menu > Device Management > Reboot): it starts straight into the app.
 - Tap **Caregiver**, enter the PIN, change the welcome message, tap **Done**. Wake again: the new message shows.
 - In your Caregiver > Tablets list, the tablet shows "last seen", battery, and "up to date".
 - Phase 1 done-test: from home, change the welcome message on your phone; lock and wake the tablet; it shows the new text.
