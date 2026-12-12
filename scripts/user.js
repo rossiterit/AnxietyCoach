@@ -36,17 +36,22 @@ async function askPassword() {
   }
 }
 
-async function enrollTotp(user) {
+// Shows a new secret and returns it only once a code from the phone checks out. Saves nothing.
+async function newVerifiedTotp(username) {
   const secret = newTotpSecret();
   console.log('\nAdd this to your authenticator app (manual entry):');
-  console.log(`  Account: AnxietyCoach:${user.username}`);
+  console.log(`  Account: AnxietyCoach:${username}`);
   console.log(`  Secret:  ${secret.match(/.{1,4}/g).join(' ')}`);
-  console.log(`  Or paste this link into a QR generator you trust offline:\n  ${totpUri(secret, user.username)}\n`);
+  console.log(`  Or paste this link into a QR generator you trust offline:\n  ${totpUri(secret, username)}\n`);
   for (;;) {
     const code = (await ask('Enter the 6-digit code it shows: ')).trim();
-    if (verifyTotp(secret, code)) break;
+    if (verifyTotp(secret, code)) return secret;
     console.log('That did not match. Check the phone clock and try again.');
   }
+}
+
+async function enrollTotp(user) {
+  const secret = await newVerifiedTotp(user.username);
   db.prepare('UPDATE users SET totp_secret = ? WHERE id = ?').run(secret, user.id);
   recordChange(db, cli, { entity: 'user', entityId: user.id, action: 'two-factor enrolled' });
   console.log('Two-factor is on.');
@@ -65,13 +70,23 @@ switch (cmd) {
       console.error('Usage: add <username> "<Display name>" <admin|caregiver>');
       process.exit(1);
     }
+    const existing = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+    if (existing) {
+      console.error(`"${existing.username}" already exists.`);
+      console.error(existing.role === 'admin' && !existing.totp_secret
+        ? `Its two-factor setup was never finished. Finish it with: acuser totp ${existing.username}`
+        : `To change it: acuser password ${existing.username}, or acuser totp ${existing.username}`);
+      process.exit(1);
+    }
     const password = await askPassword();
-    const { lastInsertRowid } = db.prepare('INSERT INTO users (username, display_name, role, password_hash) VALUES (?, ?, ?, ?)')
-      .run(username, displayName, role, hashSecret(password));
+    // Two-factor is required for Tony's admin account. Nothing is saved until the code checks out,
+    // so a dropped connection leaves no half-made account behind.
+    const totp = role === 'admin' ? await newVerifiedTotp(username) : null;
+    const { lastInsertRowid } = db.prepare('INSERT INTO users (username, display_name, role, password_hash, totp_secret) VALUES (?, ?, ?, ?, ?)')
+      .run(username, displayName, role, hashSecret(password), totp);
     recordChange(db, cli, { entity: 'user', entityId: lastInsertRowid, action: 'created', after: { username, displayName, role } });
-    console.log(`Added ${displayName} (${role}).`);
-    // Two-factor is required for Tony's admin account.
-    if (role === 'admin') await enrollTotp(getUser());
+    if (totp) recordChange(db, cli, { entity: 'user', entityId: lastInsertRowid, action: 'two-factor enrolled' });
+    console.log(`Added ${displayName} (${role})${totp ? ' with two-factor on' : ''}.`);
     break;
   }
   case 'password': {
