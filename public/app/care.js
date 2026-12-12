@@ -35,6 +35,7 @@ export function careScreens(ctx) {
         h('h2', "Today's log"), today,
         btn('See the full log', () => show('care-log'))),
       h('div.care-menu',
+        state.me.kind === 'user' ? menu('Records', 'Log, medicines, insurance, medical history, questions', 'care-records', 'ac-clay') : null,
         menu('To-do list', 'Appointments to make, calls to return', 'care-todos', 'ac-gold'),
         menu('Anxiety scale and sleep', 'Her weekly GAD-7 scores and nightly sleep', 'care-scale', 'ac-slate'),
         menu('Medicines', 'Add, change, or stop a medicine', 'care-meds', 'ac-green'),
@@ -396,6 +397,204 @@ export function careScreens(ctx) {
     return root;
   }
 
+  // ---------------- Records (Dad's phone and Tony's sign-in only) ----------------
+  const toRecords = () => btn('Back to Records', () => show('care-records'));
+
+  function careRecords() {
+    if (state.me.kind !== 'user') {
+      return page(h('h1', 'Records'), h('p.lead', "Records open only on Dad's phone or Tony's sign-in, not on the tablet."), toCare());
+    }
+    return page(
+      h('h1', 'Records'),
+      h('p.lead', 'For Dad and Tony only. None of this shows on Mom\'s tablet.'),
+      h('div.care-menu',
+        menu('App log', 'Meds, check-ins, anxiety scale, sleep, lifelines', 'rec-log', 'ac-green'),
+        menu('Medicines', 'Current and stopped', 'rec-meds', 'ac-green'),
+        menu('Insurance', 'Card photos, front and back', 'rec-insurance', 'ac-slate'),
+        menu('Medical history', 'The story so far, a timeline, and records', 'rec-history', 'ac-plum'),
+        menu('Questions', 'Hers and yours: sort, answer, merge duplicates', 'rec-questions', 'ac-gold')),
+      toCare());
+  }
+
+  async function recLog({ days = 30, type = '' } = {}) {
+    const { items } = await api(`/api/log?days=${days}&removed=1`);
+    const shown = items.filter((e) => !type || e.type === type || (type === 'scale' && e.type === 'checkin' && (e.details.gad7 || e.details.sleep)));
+    const range = select('How far back', String(days), [['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['366', 'A year']], 'rl-days');
+    const kind = select('Show', type, [['', 'Everything'], ['med', 'Medicines'], ['checkin', 'Check-ins'], ['scale', 'Anxiety scale and sleep'], ['lifeline', 'Lifelines']], 'rl-type');
+    const reload = () => show('rec-log', { days: Number(range.input.value), type: kind.input.value });
+    range.input.addEventListener('change', reload);
+    kind.input.addEventListener('change', reload);
+    const root = page(h('h1', 'App log'), h('div.row.wrap-row', range.el, kind.el));
+    let day = null; let list = null;
+    for (const e of shown) {
+      const k = dayKey(e.at);
+      if (k !== day) { day = k; list = h('ul.log-list'); root.append(h('h2.log-day', fmtDay(e.at)), list); }
+      const line = logLine(e);
+      if (e.removedAt) line.classList.add('removed');
+      list.append(line);
+    }
+    if (!shown.length) root.append(h('p', 'Nothing in this range.'));
+    root.append(toRecords());
+    return root;
+  }
+
+  async function recMeds() {
+    const { items } = await api('/api/meds?all=1');
+    const row = (m) => h('li.log-item', h('span.log-what',
+      h('strong', `${m.name} ${m.dose}`.trim()),
+      [m.purpose, m.schedule, m.prescriber].filter(Boolean).length ? ` · ${[m.purpose, m.schedule, m.prescriber].filter(Boolean).join(' · ')}` : '',
+      m.supply && !m.shares_with ? h('span.muted', ` · ${supplyText(m.supply)}`) : null,
+      m.lastTaken ? h('span.muted', ` · last taken ${fmtWhen(m.lastTaken)}`) : null));
+    const current = items.filter((m) => m.active);
+    const stopped = items.filter((m) => !m.active);
+    return page(h('h1', 'Medicines'),
+      h('div.card.panel', { dataset: { ac: 'ac-green' } }, h('h2', 'Current'), current.length ? h('ul.log-list', current.map(row)) : h('p', 'None.')),
+      stopped.length ? h('div.card.panel', { dataset: { ac: 'ac-slate' } }, h('h2', 'Stopped'), h('ul.log-list', stopped.map(row))) : null,
+      h('div.row.wrap-row', btn('Change medicines', () => show('care-meds')), toRecords()));
+  }
+
+  // Upload one or more files. Photos and PDFs only, up to 15 MB each.
+  function uploader({ kind, entryId, labelField = true, done }) {
+    const label = labelField ? field('Label', '', { id: `up-label-${kind}`, max: 120, placeholder: kind === 'insurance' ? 'For example, Medicare (front)' : 'For example, ER discharge papers' }) : null;
+    const input = h('input', { type: 'file', accept: 'image/*,application/pdf', multiple: true, id: `up-file-${kind}` });
+    const status = h('p.muted.small');
+    const err = errBox();
+    const go = btn('Upload', async () => {
+      if (!input.files.length) return fail(err, new Error('Choose a photo or PDF first.'));
+      go.disabled = true;
+      try {
+        for (const [i, f] of [...input.files].entries()) {
+          status.textContent = `Uploading ${i + 1} of ${input.files.length}…`;
+          const q = new URLSearchParams({ kind, name: f.name, label: label?.input.value || '' });
+          if (entryId) q.set('entryId', entryId);
+          const res = await fetch(`/api/records/files?${q}`, { method: 'POST', body: f, headers: { 'Content-Type': f.type || 'application/octet-stream' } });
+          if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'The upload failed.');
+        }
+        done();
+      } catch (x) { go.disabled = false; status.textContent = ''; fail(err, x); }
+    }, 'btn-primary');
+    return h('div.card.panel.uploader', { dataset: { ac: 'ac-slate' } },
+      h('h2', 'Add'), label?.el, h('div.field', h('label', { htmlFor: input.id }, 'Photo or PDF'), input), go, status, err,
+      h('p.muted.small', 'Goes straight to the encrypted server. Up to 15 MB each.'));
+  }
+
+  function fileTile(f, back) {
+    const url = `/api/records/files/${f.id}/raw`;
+    const viewable = f.mime.startsWith('image/') && f.mime !== 'image/heic';
+    return h('div.file-tile',
+      viewable ? h('a', { href: url, target: '_blank', rel: 'noopener' }, h('img.file-thumb', { src: url, alt: f.label || f.name })) : h('a.file-doc', { href: url, target: '_blank', rel: 'noopener' }, f.mime === 'application/pdf' ? 'PDF' : 'File'),
+      h('p.file-label', f.label || f.name),
+      h('p.muted.small', `${fmtWhen(f.createdAt)} · ${f.createdBy}`),
+      h('div.row.wrap-row',
+        h('a.btn.btn-quiet', { href: `${url}?download=1` }, 'Download'),
+        btn('Remove', async () => { await api(`/api/records/files/${f.id}`, { method: 'DELETE' }); back(); }, 'btn-quiet')));
+  }
+
+  async function recInsurance() {
+    const { items } = await api('/api/records/files?kind=insurance');
+    return page(h('h1', 'Insurance'),
+      items.length ? h('div.file-grid', items.map((f) => fileTile(f, () => show('rec-insurance')))) : h('p.lead', 'No cards yet. Add a photo of each side.'),
+      uploader({ kind: 'insurance', done: () => show('rec-insurance') }),
+      toRecords());
+  }
+
+  async function recHistory() {
+    const [{ text }, { items }] = await Promise.all([api('/api/records/narrative'), api('/api/records/timeline')]);
+    const story = field('The story so far', text, { id: 'rh-story', textarea: true, rows: 12, max: 100000, placeholder: 'What has happened since Memorial Day 2026, in your own words.' });
+    const err = errBox();
+    const saved = h('p.muted.small');
+    return page(h('h1', 'Medical history'),
+      h('div.card.panel', { dataset: { ac: 'ac-plum' } }, story.el, err,
+        h('div.row.wrap-row', btn('Save the story', async () => {
+          try { await api('/api/records/narrative', { method: 'PUT', body: { text: story.input.value } }); saved.textContent = 'Saved.'; } catch (x) { fail(err, x); }
+        }, 'btn-primary'), saved)),
+      h('h2', 'Timeline'),
+      btn('Add an event', () => show('rec-entry', {}), 'btn-primary'),
+      items.length ? h('ul.edit-list', items.map((e) => h('li.edit-row',
+        h('button.edit-open', { type: 'button', onclick: () => show('rec-entry', { item: e }) },
+          h('strong', `${fmtDate(e.day)} · ${e.title}`),
+          h('span.muted', [e.body.slice(0, 120), e.files.length ? `${e.files.length} file${e.files.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')))))) : h('p.muted', 'No events yet.'),
+      toRecords());
+  }
+
+  const fmtDate = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+
+  async function recEntry({ item: e }) {
+    const day = field('Date', e?.day || toWall(new Date().toISOString()).slice(0, 10), { id: 're-day', type: 'date' });
+    const title = field('What happened', e?.title, { id: 're-title', max: 200, placeholder: 'For example, ER visit, Ocala Regional' });
+    const body = field('Details', e?.body, { id: 're-body', textarea: true, rows: 8, max: 20000 });
+    const err = errBox();
+    const values = () => ({ day: day.input.value, title: title.input.value, body: body.input.value });
+    const files = e ? (await api(`/api/records/files?entryId=${e.id}`)).items : [];
+    return page(h('h1', e ? 'Change an event' : 'Add an event'),
+      day.el, title.el, body.el, err,
+      h('div.row.wrap-row',
+        btn('Save', async () => {
+          try {
+            if (e) { await api(`/api/records/timeline/${e.id}`, { method: 'PUT', body: values() }); show('rec-history'); }
+            else { const r = await api('/api/records/timeline', { method: 'POST', body: values() }); show('rec-entry', { item: r.item }); }
+          } catch (x) { fail(err, x); }
+        }, 'btn-primary'),
+        btn('Cancel', () => show('rec-history')),
+        e ? btn('Remove', async () => { try { await api(`/api/records/timeline/${e.id}`, { method: 'DELETE' }); show('rec-history'); } catch (x) { fail(err, x); } }) : null),
+      e ? h('div', h('h2', 'Records for this event'),
+        files.length ? h('div.file-grid', files.map((f) => fileTile(f, () => show('rec-entry', { item: e })))) : h('p.muted', 'None yet.'),
+        uploader({ kind: 'record', entryId: e.id, done: () => show('rec-entry', { item: e }) }))
+        : h('p.muted.small', 'Save first, then you can attach photos or PDFs.'),
+    );
+  }
+
+  const TAG_LABELS = [['', 'Not sorted yet'], ['doctor', 'For her doctor'], ['family', 'For us']];
+
+  async function recQuestions() {
+    const { items } = await api('/api/records/questions');
+    const add = field('Add a question', '', { id: 'rq-add', textarea: true, rows: 2, max: 2000 });
+    const addTag = select('For', 'doctor', TAG_LABELS.slice(1), 'rq-add-tag');
+    const err = errBox();
+    return page(h('h1', 'Questions'),
+      h('p.lead', 'Mom\'s questions and yours. Merge a repeat into the one you keep. Answers show to Mom only if you tick "Show Mom".'),
+      items.length ? h('div.q-list', items.map((q) => questionCard(q, items))) : h('p', 'No questions yet.'),
+      h('div.card.panel', { dataset: { ac: 'ac-gold' } }, add.el, addTag.el, err,
+        btn('Add', async () => {
+          try { await api('/api/records/questions', { method: 'POST', body: { text: add.input.value, tag: addTag.input.value } }); show('rec-questions'); } catch (x) { fail(err, x); }
+        }, 'btn-primary'),
+        h('p.muted.small', 'Questions you add here stay off Mom\'s list.')),
+      toRecords());
+  }
+
+  function questionCard(q, all) {
+    const tag = select('For', q.tag, TAG_LABELS, `rq-tag-${q.id}`);
+    const answer = field('Answer', q.answer, { id: `rq-ans-${q.id}`, textarea: true, rows: 2, max: 4000 });
+    const showMom = h('input', { type: 'checkbox', id: `rq-show-${q.id}`, checked: q.showAnswer, disabled: !q.fromMom });
+    const merge = select('Same as another question?', '', [['', 'No'], ...all.filter((x) => x.id !== q.id).map((x) => [String(x.id), x.text.slice(0, 70)])], `rq-merge-${q.id}`);
+    const err = errBox();
+    const saved = h('span.muted.small');
+    return h('div.card.panel.q-card', { dataset: { ac: q.tag === 'doctor' ? 'ac-green' : q.tag === 'family' ? 'ac-plum' : 'ac-slate' } },
+      h('p.q-text', q.text),
+      h('p.muted.small', [
+        q.fromMom ? 'From Mom' : 'Added by a caregiver',
+        q.timesAsked > 1 ? `asked ${q.timesAsked} times, first ${fmtWhen(q.firstAsked)}` : fmtWhen(q.createdAt),
+        q.askedAt ? 'marked asked' : null,
+      ].filter(Boolean).join(' · ')),
+      q.duplicates.length ? h('details', h('summary', `Merged repeats (${q.duplicates.length})`),
+        h('ul', q.duplicates.map((d) => h('li', `“${d.text}” · ${fmtWhen(d.createdAt)} `,
+          btn('Split out', async () => { await api(`/api/records/questions/${d.id}/unmerge`, { method: 'POST', body: {} }); show('rec-questions'); }, 'btn-quiet'))))) : null,
+      tag.el, answer.el,
+      q.fromMom ? h('label.check-line', showMom, ' Show Mom this answer under her question') : null,
+      merge.el, err,
+      h('div.row.wrap-row',
+        btn('Save', async () => {
+          try {
+            if (merge.input.value) {
+              await api(`/api/records/questions/${q.id}/merge`, { method: 'POST', body: { into: Number(merge.input.value) } });
+            } else {
+              await api(`/api/records/questions/${q.id}`, { method: 'PUT', body: { tag: tag.input.value, answer: answer.input.value, showAnswer: showMom.checked } });
+            }
+            show('rec-questions');
+          } catch (x) { fail(err, x); }
+        }, 'btn-primary'), saved));
+  }
+
   // ---------------- phone numbers ----------------
   const ROLES = [['doctor', 'Her doctor'], ['pharmacy', 'Pharmacy'], ['family', 'Family'], ['other', 'Other']];
   const careContacts = () => listScreen({
@@ -458,6 +657,8 @@ export function careScreens(ctx) {
     'care-lifelines': careLifelines, 'care-lifeline': careLifeline,
     'care-contacts': careContacts, 'care-contact': careContact,
     'care-choices': careChoices,
+    'care-records': careRecords, 'rec-log': recLog, 'rec-meds': recMeds, 'rec-insurance': recInsurance,
+    'rec-history': recHistory, 'rec-entry': recEntry, 'rec-questions': recQuestions,
     'care-todos': careTodos, 'care-todo': careTodo, 'care-scale': careScale,
   };
 }

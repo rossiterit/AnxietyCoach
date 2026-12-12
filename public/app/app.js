@@ -85,6 +85,7 @@ function isCaregiverHome() {
 async function show(name, params = {}) {
   if (name === 'home' && isCaregiverHome()) name = 'carehome';
   if (name.startsWith('care') && name !== 'caregiver' && !state.me?.canEdit) name = 'home';
+  if (name.startsWith('rec-') && state.me?.kind !== 'user') name = state.me?.canEdit ? 'care-records' : 'home';
   const seq = ++renderSeq;
   state.current = name;
   let node;
@@ -98,7 +99,7 @@ async function show(name, params = {}) {
   }
   if (seq !== renderSeq) return; // she has already moved on
   screenEl.replaceChildren(node);
-  const caregiverish = CAREGIVER_SCREENS.has(name) || name.startsWith('care');
+  const caregiverish = CAREGIVER_SCREENS.has(name) || name.startsWith('care') || name.startsWith('rec-');
   document.querySelector('.foot').classList.toggle('hidden', caregiverish || state.me?.kind === 'user');
   document.getElementById('view-banner').classList.toggle('hidden', !(state.viewAsMom && state.me?.canEdit));
   window.scrollTo(0, 0);

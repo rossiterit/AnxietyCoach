@@ -2,6 +2,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { openMemoryDb } from '../server/db.js';
 import { createApp } from '../server/app.js';
 import { hashSecret, newTotpSecret, totpCode } from '../server/security.js';
@@ -19,6 +22,7 @@ before(async () => {
   const config = {
     buildId: 'test1', cookieSecure: false, origin: '', userSessionDays: 90, caregiverPinMinutes: 15,
     notify: (msg) => alerts.push(msg),
+    filesDir: fs.mkdtempSync(path.join(os.tmpdir(), 'ac-files-')),
   };
   server = http.createServer(createApp({ db, config }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -29,21 +33,25 @@ after(() => server.close());
 
 function browser() {
   const jar = {};
-  return async function req(path, { method = 'GET', body } = {}) {
+  return async function req(path, { method = 'GET', body, raw, type } = {}) {
     const res = await fetch(base + path, {
       method, redirect: 'manual',
       headers: {
         ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(raw ? { 'Content-Type': type || 'application/octet-stream' } : {}),
         Cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; '),
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: raw ?? (body ? JSON.stringify(body) : undefined),
     });
+    req.lastHeaders = res.headers;
     for (const c of res.headers.getSetCookie()) {
       const [pair] = c.split(';');
       const [k, v] = pair.split('=');
       if (v) jar[k] = v; else delete jar[k];
     }
-    const text = await res.text();
+    const buf = Buffer.from(await res.arrayBuffer());
+    const text = buf.toString('utf8');
+    req.lastBody = buf;
     let json = null;
     try { json = JSON.parse(text); } catch { /* html */ }
     return { status: res.status, json };
@@ -383,4 +391,81 @@ test('to-do list: caregivers keep it; Mom sees and ticks off only shared items',
   assert.equal(r.json.item.shared, false);
   assert.equal((await dad(`/api/todos/${r.json.item.id}`, { method: 'DELETE' })).status, 200);
   assert.equal((await dad('/api/todos')).json.items.length, 4);
+});
+
+
+test('Records: only signed-in caregivers, never the tablet (even with the caregiver PIN)', async () => {
+  assert.equal((await tablet('/api/records/files?kind=insurance')).status, 403);
+  await tablet('/api/caregiver/pin', { method: 'POST', body: { pin: '4821' } });
+  assert.equal((await tablet('/api/records/timeline')).status, 403, 'tablet in caregiver mode still refused');
+  assert.equal((await tablet('/api/records/questions')).status, 403);
+  assert.equal((await dad('/api/records/timeline')).status, 200);
+});
+
+test('Records: upload a card photo, view it, refuse other file types, remove and undo', async () => {
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 7)]);
+  let r = await dad('/api/records/files?kind=insurance&label=Medicare%20(front)&name=card.jpg', { method: 'POST', raw: jpeg, type: 'image/jpeg' });
+  assert.equal(r.status, 200);
+  const f = r.json.item;
+  assert.equal(f.mime, 'image/jpeg');
+  r = await tony(`/api/records/files/${f.id}/raw`);
+  assert.equal(r.status, 200);
+  assert.equal(Buffer.compare(tony.lastBody, jpeg), 0);
+  assert.match(tony.lastHeaders.get('cache-control'), /no-store/);
+  assert.equal((await tablet(`/api/records/files/${f.id}/raw`)).status, 403);
+  // A script pretending to be a picture is refused.
+  r = await dad('/api/records/files?kind=insurance&name=x.jpg', { method: 'POST', raw: Buffer.from('<script>alert(1)</script>'), type: 'image/jpeg' });
+  assert.equal(r.status, 415);
+  r = await dad('/api/records/files?kind=insurance&name=big.pdf', { method: 'POST', raw: Buffer.concat([Buffer.from('%PDF-1.7'), Buffer.alloc(16 * 1024 * 1024)]), type: 'application/pdf' });
+  assert.equal(r.status, 413);
+
+  assert.equal((await dad(`/api/records/files/${f.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await dad('/api/records/files?kind=insurance')).json.items.length, 0);
+  const { json: { items: changes } } = await tony('/api/history');
+  const removal = changes.find((c) => c.entity === 'file' && c.action === 'remove');
+  await tony(`/api/history/${removal.id}/undo`, { method: 'POST', body: {} });
+  assert.equal((await dad('/api/records/files?kind=insurance')).json.items.length, 1);
+});
+
+test('Records: narrative and a timeline event with an attached record', async () => {
+  const story = 'Since Memorial Day 2026: '.padEnd(80_000, 'x');
+  assert.equal((await tony('/api/records/narrative', { method: 'PUT', body: { text: story } })).status, 200);
+  assert.equal((await dad('/api/records/narrative')).json.text.length, story.length);
+  assert.equal((await dad('/api/records/timeline', { method: 'POST', body: { day: 'soon', title: 'X' } })).status, 400);
+  let r = await dad('/api/records/timeline', { method: 'POST', body: { day: '2026-11-20', title: 'ER visit', body: 'Chest tightness; tests normal.' } });
+  const e = r.json.item;
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(50, 1)]);
+  r = await dad(`/api/records/files?kind=record&entryId=${e.id}&name=discharge.pdf`, { method: 'POST', raw: pdf, type: 'application/pdf' });
+  assert.equal(r.status, 200);
+  await dad('/api/records/timeline', { method: 'POST', body: { day: '2026-12-12', title: 'First day at The Vine' } });
+  const { items } = (await dad('/api/records/timeline')).json;
+  assert.deepEqual(items.map((x) => x.title), ['First day at The Vine', 'ER visit']);
+  assert.equal(items[1].files[0].mime, 'application/pdf');
+});
+
+test('Records: questions are tagged, answered, merged; Mom sees one copy and only answers marked for her', async () => {
+  const ask = async (t) => (await tablet('/api/notes', { method: 'POST', body: { kind: 'question', text: t } })).json.id;
+  const a = await ask('When will I feel better?');
+  const b = await ask('When am I going to feel better?');
+  const c = await ask('Can I drive?');
+  await dad('/api/records/questions', { method: 'POST', body: { text: 'Ask about the alprazolam daily maximum', tag: 'doctor' } });
+  assert.equal((await dad(`/api/records/questions/${b}/merge`, { method: 'POST', body: { into: a } })).status, 200);
+  await dad(`/api/records/questions/${a}`, { method: 'PUT', body: { tag: 'family', answer: 'Day by day. The Vine is helping.', showAnswer: true } });
+  await dad(`/api/records/questions/${c}`, { method: 'PUT', body: { tag: 'doctor', answer: 'Not yet, ask Dr. Vastey.', showAnswer: false } });
+
+  const cur = (await dad('/api/records/questions')).json.items;
+  const kept = cur.find((q) => q.id === a);
+  assert.equal(kept.timesAsked, 2);
+  assert.equal(kept.duplicates[0].id, b);
+  assert.ok(cur.some((q) => !q.fromMom && q.tag === 'doctor'));
+
+  const mom = (await tablet('/api/notes')).json.items.filter((n) => n.kind === 'question');
+  const ids = mom.map((n) => n.id);
+  assert.ok(ids.includes(a) && ids.includes(c) && !ids.includes(b), 'merged repeat hidden');
+  assert.ok(!mom.some((n) => n.text.startsWith('Ask about the alprazolam')), "caregivers' questions stay off her list");
+  assert.equal(mom.find((n) => n.id === a).answer, 'Day by day. The Vine is helping.');
+  assert.equal(mom.find((n) => n.id === c).answer, undefined);
+
+  await dad(`/api/records/questions/${b}/unmerge`, { method: 'POST', body: {} });
+  assert.ok((await tablet('/api/notes')).json.items.some((n) => n.id === b));
 });

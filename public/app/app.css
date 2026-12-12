@@ -259,3 +259,14 @@ button.link { font: inherit; color: inherit; background: none; border: 0; paddin
 .todo[aria-pressed="true"] .check { background: var(--ac-green); border-color: var(--ac-green); color: var(--lift); }
 .todo[aria-pressed="true"] .check::after { content: "✓"; }
 .todo .check { flex: none; }
+
+/* Records (Phase 3a) */
+.file-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 1rem; margin: 1rem 0; }
+.file-tile { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .7rem; }
+.file-thumb { width: 100%; height: 8rem; object-fit: cover; border-radius: 8px; display: block; }
+.file-doc { display: flex; align-items: center; justify-content: center; height: 8rem; border-radius: 8px; background: var(--paper); font-weight: 700; color: var(--ink); text-decoration: none; }
+.file-label { font-weight: 600; margin-top: .4rem; word-break: break-word; }
+.q-list { display: grid; gap: 1rem; margin: 1rem 0; }
+.q-text { font-family: var(--serif); font-size: 1.3rem; font-weight: 600; }
+.check-line { display: flex; gap: .5rem; align-items: center; margin: .5rem 0; }
+.note-answer { display: block; margin-top: .4rem; padding: .4rem .7rem; border-left: 4px solid var(--ac-green); background: var(--paper); font-size: 1rem; }

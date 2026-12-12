@@ -36,3 +36,11 @@ Passwords and PINs never go in the app (hints only); Mom edits only her own thin
 4. **How the records and narrative get in.**
    - **R: You upload them straight into the app** from your phone (Records, then Add), over the app's secure connection. They never pass through this chat. You write or paste the narrative in the app.
    - Or: share them here so I can draft the timeline for you to review. That's faster, but her records would be stored in this project's files as well as the app.
+
+## Decisions locked (Tony, 2026-12-12: "Yes, all recommended")
+
+1. Records open only for a signed-in person (Dad's phone, Tony), never the tablet, even in caregiver mode (server-enforced). 2. Mom's question flow is unchanged; caregivers tag, answer, and merge; an answer shows under her question only with "Show Mom"; caregivers' own questions stay off her list. 3. Files are protected by the encrypted volume and encrypted backups (no extra per-file key). 4. Tony uploads records straight into the app.
+
+## Build notes
+
+Migration 6 adds `files`, `history_entries`, and question-curation columns on `notes`. Uploads are checked by their first bytes (JPEG, PNG, WebP, HEIC, PDF), stored under DATA_DIR/files with random names and 0600 permissions, and served with `Cache-Control: no-store`. Removing a file or event hides it; both can be undone from the change history.

@@ -567,7 +567,8 @@ export function momScreens(ctx) {
     const mine = items.filter((n) => n.kind === 'note');
 
     const item = (n) => h('li.note-item',
-      h('button.note-text', { type: 'button', onclick: () => show('note-edit', { note: n }) }, n.text),
+      h('button.note-text', { type: 'button', onclick: () => show('note-edit', { note: n }) }, n.text,
+        n.answer ? h('span.note-answer', n.answer) : null),
       n.kind === 'question' ? h('button.btn.btn-secondary.small', {
         type: 'button',
         onclick: async () => {
