@@ -134,13 +134,74 @@ export function momScreens(ctx) {
   // ---------------- check-in ----------------
   // Saved after every step, as one log entry, so even a partial check-in is kept.
   function checkinState() {
-    return { clientId: newId('c'), level: null, body: [], triggers: [], triggerNote: '', tried: [], redFlags: [] };
+    return { clientId: newId('c'), level: null, body: [], triggers: [], triggerNote: '', tried: [], redFlags: [], sleep: null, gad7: null };
   }
 
   async function save(ci) {
-    const { clientId, level, body, triggers, triggerNote, tried, redFlags } = ci;
-    if (level == null && !body.length && !triggers.length && !tried.length && !redFlags.length && !triggerNote) return;
-    await tap('/api/log/checkin', { clientId, level, body, triggers, triggerNote, tried, redFlags, at: ci.at });
+    const { clientId, level, body, triggers, triggerNote, tried, redFlags, sleep, gad7 } = ci;
+    if (level == null && !body.length && !triggers.length && !tried.length && !redFlags.length && !triggerNote && !sleep && !gad7) return;
+    await tap('/api/log/checkin', { clientId, level, body, triggers, triggerNote, tried, redFlags, sleep, gad7, at: ci.at });
+  }
+
+  // After the 0 to 10 level: the sleep question once a day, then "What are you noticing?".
+  async function afterLevel(ci) {
+    const c = await choices();
+    if (!c.sleepAskedToday && !ci.sleep) show('checkin-sleep', { ci });
+    else show('checkin-body', { ci });
+  }
+
+  function checkinSleep({ ci }) {
+    const go = async (key) => {
+      ci.sleep = key;
+      if (choicesCache) choicesCache.sleepAskedToday = true;
+      await save(ci).catch(() => {});
+      show('checkin-body', { ci });
+    };
+    return page(
+      h('h1', 'About how much did you sleep last night?'),
+      h('div.sleep-choices', SLEEP_CHOICES.map(([key, label]) =>
+        h('button.btn.btn-secondary.big.sleep-btn', { type: 'button', onclick: () => go(key) }, label))),
+      h('div.row.wrap-row.step-buttons',
+        h('button.btn.btn-secondary', { type: 'button', onclick: () => go('skipped') }, 'Skip'),
+        h('button.btn.btn-secondary', { type: 'button', onclick: async () => { await save(ci).catch(() => {}); show('home'); } }, 'Done for now')),
+    );
+  }
+
+  // ---------------- GAD-7 (weekly, optional; standard wording, word for word) ----------------
+  function gad7({ ci, i = 0 }) {
+    ci.gad7 ||= { answers: Array(7).fill(null), difficulty: null };
+    const g = ci.gad7;
+    const finish = async () => { await save(ci).catch(() => {}); show('gad7-done', { ci }); };
+    if (i === 7) {
+      // The scale's last question is only asked if any problem was checked.
+      if (!g.answers.some((a) => a > 0)) return gad7Done({ ci });
+      return page(
+        h('p.muted', 'Last question'),
+        h('h1.gad7-q', GAD7_DIFFICULTY),
+        h('div.gad7-choices', GAD7_DIFFICULTY_CHOICES.map((label, v) => h('button.btn.btn-secondary.big.gad7-btn', {
+          type: 'button', 'aria-pressed': String(g.difficulty === v),
+          onclick: async () => { g.difficulty = v; await finish(); },
+        }, label))),
+        h('div.row.wrap-row.step-buttons', h('button.btn.btn-secondary', { type: 'button', onclick: finish }, 'Skip')),
+      );
+    }
+    const next = async () => { await save(ci).catch(() => {}); show('gad7', { ci, i: i + 1 }); };
+    return page(
+      h('p.muted', `${GAD7_INTRO} (${i + 1} of 7)`),
+      h('h1.gad7-q', GAD7_ITEMS[i]),
+      h('div.gad7-choices', GAD7_CHOICES.map((label, v) => h('button.btn.btn-secondary.big.gad7-btn', {
+        type: 'button', 'aria-pressed': String(g.answers[i] === v),
+        onclick: async () => { g.answers[i] = v; await next(); },
+      }, label))),
+      h('div.row.wrap-row.step-buttons',
+        h('button.btn.btn-secondary', { type: 'button', onclick: next }, 'Skip this one'),
+        h('button.btn.btn-secondary', { type: 'button', onclick: finish }, 'Stop here')),
+    );
+  }
+
+  function gad7Done({ ci }) {
+    save(ci).catch(() => {});
+    return page(h('h1', "Thank you, that's saved."), h('p.lead', 'You can go back to whatever you like now.'), backHome());
   }
 
   function stepButtons(ci, next, { skipLabel = 'Skip', showNext = true } = {}) {
@@ -192,7 +253,7 @@ export function momScreens(ctx) {
       b.addEventListener('click', async () => {
         ci.level = n;
         await save(ci).catch(() => {});
-        show('checkin-body', { ci });
+        await afterLevel(ci);
       });
       return b;
     }));
@@ -201,7 +262,7 @@ export function momScreens(ctx) {
       h('p.lead', 'Tap a number. 0 is calm, 10 is the worst ever.'),
       scale,
       h('div.row.wrap-row.step-buttons',
-        h('button.btn.btn-secondary', { type: 'button', onclick: () => show('checkin-body', { ci }) }, 'Skip'),
+        h('button.btn.btn-secondary', { type: 'button', onclick: () => afterLevel(ci) }, 'Skip'),
         h('button.btn.btn-secondary', { type: 'button', onclick: () => show('home') }, 'Done for now')),
     );
   }
@@ -251,8 +312,21 @@ export function momScreens(ctx) {
     );
   }
 
-  function checkinDone({ ci }) {
+  async function checkinDone({ ci }) {
+    const c = await choices();
     const high = ci.level != null && ci.level >= 8;
+    // Once a week, an optional offer of the GAD-7. Never on a hard moment (8 or more).
+    const offerGad7 = c.gad7Due && !ci.gad7 && !high;
+    const gad7Offer = offerGad7 ? h('div.card.panel.gad7-offer', { dataset: { ac: 'ac-slate' } },
+      h('p.lead', 'A few more questions about the last two weeks? About 2 minutes.'),
+      h('div.row.wrap-row',
+        h('button.btn.btn-primary', { type: 'button', onclick: () => show('gad7', { ci, i: 0 }) }, 'Yes'),
+        h('button.btn.btn-secondary', { type: 'button', onclick: async () => {
+          ci.gad7 = { notNow: true };
+          if (choicesCache) choicesCache.gad7Due = false;
+          await save(ci).catch(() => {});
+          show('checkin-done', { ci });
+        } }, 'Not now'))) : null;
     const offers = high
       ? [
         h('button.choice.offer', { type: 'button', dataset: { ac: 'help' }, onclick: () => show('help') }, h('span.choice-title', 'Get help'), h('span.choice-sub', 'Who to call, and when')),
@@ -269,6 +343,7 @@ export function momScreens(ctx) {
       h('p.lead', high
         ? "That sounds really hard. You don't have to handle it alone. If you'd like, here are some things that could help."
         : 'Feelings come and go. If you like, you could try one of these.'),
+      gad7Offer,
       h('div.offers', offers),
       backHome(),
     );
@@ -560,8 +635,33 @@ export function momScreens(ctx) {
     if (e.type === 'lifeline') return e.details.title;
     const d = e.details;
     const parts = [d.level != null ? `Check-in: ${d.level} out of 10` : 'Check-in'];
+    if (d.sleep && SLEEP_LABELS[d.sleep]) parts.push(`Slept: ${SLEEP_LABELS[d.sleep].toLowerCase()}`);
     if (d.body?.length) parts.push(d.body.join(', '));
+    if (d.gad7?.answers) parts.push('Weekly questions');
     return parts.join(' · ');
+  }
+
+  // ---------------- her to-do list (only items Dad or Tony shared) ----------------
+  async function myTodos() {
+    const root = page(h('h1', 'My to-do list'), loading());
+    const { items } = await load('/api/todos', { items: [] });
+    root.replaceChildren(h('h1', 'My to-do list'));
+    if (!items.length) root.append(h('p.lead', 'Nothing here right now.'));
+    else root.append(h('p.lead', 'Tap one when it\'s done. Tap again to undo.'));
+    root.append(h('div.todo-list', items.map((t) => {
+      const b = h('button.card.todo', { type: 'button', 'aria-pressed': String(!!t.doneAt), dataset: { ac: 'ac-gold' } },
+        h('span.check', { 'aria-hidden': 'true' }),
+        h('span.todo-body', h('span.todo-title', t.title), t.note ? h('span.med-line', t.note) : null));
+      b.addEventListener('click', async () => {
+        const done = b.getAttribute('aria-pressed') !== 'true';
+        try {
+          await api(`/api/todos/${t.id}/done`, { method: 'POST', body: { done } });
+          b.setAttribute('aria-pressed', String(done));
+        } catch (err) { b.after(h('p.note.warn', err.message)); }
+      });
+      return b;
+    })), backHome());
+    return root;
   }
 
   async function myLog() {
@@ -590,17 +690,41 @@ export function momScreens(ctx) {
 
   return {
     meds, 'meds-confirm': medsConfirm, 'meds-noted': medsNoted,
-    feeling, 'checkin-body': checkinBody, 'checkin-triggers': checkinTriggers, 'checkin-tried': checkinTried, 'checkin-done': checkinDone,
+    feeling, 'checkin-sleep': checkinSleep, gad7, 'gad7-done': gad7Done, mytodos: myTodos, 'checkin-body': checkinBody, 'checkin-triggers': checkinTriggers, 'checkin-tried': checkinTried, 'checkin-done': checkinDone,
     help, safety, calmer, lifeline, 'lifeline-noted': lifelineNoted, breathing,
     question, notes, 'note-edit': noteEdit, mylog: myLog, undone,
   };
 }
+
+// GAD-7, as published (Spitzer, Williams, Kroenke, Löwe; free to use). Do not reword.
+export const GAD7_INTRO = 'Over the last 2 weeks, how often have you been bothered by the following problems?';
+export const GAD7_ITEMS = [
+  'Feeling nervous, anxious, or on edge',
+  'Not being able to stop or control worrying',
+  'Worrying too much about different things',
+  'Trouble relaxing',
+  'Being so restless that it is hard to sit still',
+  'Becoming easily annoyed or irritable',
+  'Feeling afraid, as if something awful might happen',
+];
+export const GAD7_CHOICES = ['Not at all', 'Several days', 'More than half the days', 'Nearly every day'];
+export const GAD7_DIFFICULTY = 'How difficult have these problems made it for you to do your work, take care of things at home, or get along with other people?';
+export const GAD7_DIFFICULTY_CHOICES = ['Not difficult at all', 'Somewhat difficult', 'Very difficult', 'Extremely difficult'];
+export function gad7Range(score) {
+  return score <= 4 ? 'minimal' : score <= 9 ? 'mild' : score <= 14 ? 'moderate' : 'severe';
+}
+
+export const SLEEP_CHOICES = [['lt3', 'Less than 3 hours'], ['3to4', '3 to 4 hours'], ['5to6', '5 to 6 hours'], ['7to8', '7 to 8 hours'], ['gt8', 'More than 8 hours'], ['unsure', 'Not sure']];
+export const SLEEP_LABELS = Object.fromEntries(SLEEP_CHOICES);
 
 export function describeEntry(e) {
   if (e.type === 'med') return `Took ${e.details.name}${e.details.dose ? ` ${e.details.dose}` : ''}`;
   if (e.type === 'lifeline') return `Lifeline: ${e.details.title}`;
   const d = e.details;
   const parts = [d.level != null ? `Check-in: ${d.level} out of 10` : 'Check-in'];
+  if (d.sleep && SLEEP_LABELS[d.sleep]) parts.push(`Slept: ${SLEEP_LABELS[d.sleep].toLowerCase()}`);
+  if (d.gad7?.score != null) parts.push(`GAD-7: ${d.gad7.score} (${gad7Range(d.gad7.score)})`);
+  else if (d.gad7?.answers) parts.push('GAD-7: not finished');
   for (const k of ['body', 'triggers', 'tried']) if (d[k]?.length) parts.push(d[k].join(', '));
   if (d.triggerNote) parts.push(`“${d.triggerNote}”`);
   return parts.join(' · ');

@@ -330,3 +330,57 @@ test('dayStart finds midnight in the house time zone, across daylight saving', a
   assert.equal(new Date(dayStart(Date.parse('2026-03-08T15:00:00Z'), 'America/New_York')).toISOString(), '2026-03-08T05:00:00.000Z');
   assert.equal(new Date(dayStart(Date.parse('2026-07-04T15:00:00Z'), 'America/New_York')).toISOString(), '2026-07-04T04:00:00.000Z');
 });
+
+test('sleep is asked once a day; GAD-7 is scored only when all seven are answered, and is offered weekly', async () => {
+  let c = (await tablet('/api/checkin/choices')).json;
+  assert.equal(c.sleepAskedToday, false);
+  assert.equal(c.gad7Due, true);
+  const cid = id('c');
+  await tablet('/api/log/checkin', { method: 'POST', body: { clientId: cid, level: 3, sleep: '5to6' } });
+  c = (await tablet('/api/checkin/choices')).json;
+  assert.equal(c.sleepAskedToday, true);
+
+  // A partial GAD-7 is kept but has no score, and the scale is still due.
+  let r = await tablet('/api/log/checkin', { method: 'POST', body: { clientId: cid, level: 3, sleep: '5to6', gad7: { answers: [1, 2, null] } } });
+  assert.equal(r.json.item.details.gad7.score, undefined);
+  assert.equal((await tablet('/api/checkin/choices')).json.gad7Due, true);
+  r = await tablet('/api/log/checkin', { method: 'POST', body: { clientId: cid, level: 3, sleep: '5to6', gad7: { answers: [1, 2, 0, 3, 1, 0, 2], difficulty: 1 } } });
+  assert.equal(r.json.item.details.gad7.score, 9);
+  assert.equal(r.json.item.details.sleep, '5to6');
+  assert.equal((await tablet('/api/checkin/choices')).json.gad7Due, false);
+  // Junk answers are dropped.
+  r = await tablet('/api/log/checkin', { method: 'POST', body: { clientId: id('c'), sleep: 'lots', gad7: { answers: [9, -1, 'x'] } } });
+  assert.equal(r.json.item.details.sleep, undefined);
+  assert.deepEqual(r.json.item.details.gad7.answers, [null, null, null, null, null, null, null]);
+});
+
+test('"Not now" on the GAD-7 holds it off for a day', async () => {
+  db.prepare("UPDATE log_entries SET removed_at = 'x' WHERE type = 'checkin'").run();
+  assert.equal((await tablet('/api/checkin/choices')).json.gad7Due, true);
+  await tablet('/api/log/checkin', { method: 'POST', body: { clientId: id('c'), level: 2, gad7: { notNow: true } } });
+  assert.equal((await tablet('/api/checkin/choices')).json.gad7Due, false);
+});
+
+test('to-do list: caregivers keep it; Mom sees and ticks off only shared items', async () => {
+  let r = await dad('/api/todos');
+  assert.equal(r.json.items.length, 4, 'starter items from Tony');
+  assert.equal((await tablet('/api/todos')).json.items.length, 0, 'nothing shared yet');
+  assert.equal((await tablet('/api/home')).json.todosShared, 0);
+  const [first, second] = r.json.items;
+  assert.equal((await tablet('/api/todos', { method: 'POST', body: { title: 'X' } })).status, 403);
+  assert.equal((await tablet(`/api/todos/${first.id}/done`, { method: 'POST', body: { done: true } })).status, 404);
+
+  r = await dad(`/api/todos/${first.id}`, { method: 'PUT', body: { title: first.title, note: '', shared: true } });
+  assert.equal(r.json.item.shared, true);
+  assert.equal((await tablet('/api/home')).json.todosShared, 1);
+  const mine = (await tablet('/api/todos')).json.items;
+  assert.deepEqual(mine.map((t) => t.id), [first.id]);
+  r = await tablet(`/api/todos/${first.id}/done`, { method: 'POST', body: { done: true } });
+  assert.ok(r.json.item.doneAt);
+  assert.equal((await tablet(`/api/todos/${second.id}`, { method: 'PUT', body: { title: 'Y' } })).status, 403);
+
+  r = await dad('/api/todos', { method: 'POST', body: { title: 'Call the pharmacy', note: 'Ask about the alprazolam refill' } });
+  assert.equal(r.json.item.shared, false);
+  assert.equal((await dad(`/api/todos/${r.json.item.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await dad('/api/todos')).json.items.length, 4);
+});

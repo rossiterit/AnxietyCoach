@@ -1,7 +1,7 @@
 // Caregiver screens: Dad's phone home, and editing for meds, lifelines, phone numbers, check-in
 // choices, and log corrections. Large, forgiving forms: one item per screen, a clear Save and Cancel.
 import { api, fmtTime, fmtDay, fmtWhen, toWall, fromWall, dayKey, hoursText, h } from './lib.js';
-import { describeEntry } from './mom.js';
+import { describeEntry, gad7Range, GAD7_ITEMS, GAD7_CHOICES, SLEEP_LABELS } from './mom.js';
 
 export function careScreens(ctx) {
   const { show, state } = ctx;
@@ -35,6 +35,8 @@ export function careScreens(ctx) {
         h('h2', "Today's log"), today,
         btn('See the full log', () => show('care-log'))),
       h('div.care-menu',
+        menu('To-do list', 'Appointments to make, calls to return', 'care-todos', 'ac-gold'),
+        menu('Anxiety scale and sleep', 'Her weekly GAD-7 scores and nightly sleep', 'care-scale', 'ac-slate'),
         menu('Medicines', 'Add, change, or stop a medicine', 'care-meds', 'ac-green'),
         menu('Lifelines', 'Breathing, Balance steps, and others', 'care-lifelines', 'ac-plum'),
         menu('Phone numbers', 'Her doctor, pharmacy, family (for Get help)', 'care-contacts', 'help'),
@@ -339,6 +341,61 @@ export function careScreens(ctx) {
     );
   }
 
+  // ---------------- to-do list ----------------
+  const careTodos = () => listScreen({
+    title: 'To-do list', lead: 'Items marked "Mom can see this" show on her tablet under "My to-do list", and she can tick them off.',
+    path: '/api/todos', editScreen: 'care-todo', addLabel: 'Add an item', hideLabel: '',
+    describe: (t) => [t.doneAt ? `Done ${fmtWhen(t.doneAt)}${t.doneBy ? ` by ${t.doneBy}` : ''}` : 'Not done yet', t.shared ? 'Mom can see this' : 'Only you and Dad'].join(' · '),
+  });
+
+  function careTodo({ item: t }) {
+    const title = field('What needs doing', t?.title, { id: 'td-title', max: 200 });
+    const note = field('Note (optional)', t?.note, { id: 'td-note', textarea: true, rows: 3, max: 1000 });
+    const shared = select('Mom can see this?', t?.shared ? '1' : '0', [['0', 'No, only Dad and Tony'], ['1', 'Yes, show it on her tablet']], 'td-shared');
+    const err = errBox();
+    const body = () => ({ title: title.input.value, note: note.input.value, shared: shared.input.value === '1' });
+    const go = (fn) => async () => { try { await fn(); show('care-todos'); } catch (x) { fail(err, x); } };
+    return page(
+      h('h1', t ? 'Change an item' : 'Add an item'),
+      title.el, note.el, shared.el,
+      h('p.muted.small', 'Only share what she can do or would like to see. You can turn it off again any time.'),
+      err,
+      h('div.row.wrap-row',
+        btn('Save', go(() => (t ? api(`/api/todos/${t.id}`, { method: 'PUT', body: body() }) : api('/api/todos', { method: 'POST', body: body() }))), 'btn-primary'),
+        btn('Cancel', () => show('care-todos')),
+        t ? btn(t.doneAt ? 'Mark not done' : 'Mark done', go(() => api(`/api/todos/${t.id}/done`, { method: 'POST', body: { done: !t.doneAt } }))) : null,
+        t ? btn('Remove', go(() => api(`/api/todos/${t.id}`, { method: 'DELETE' }))) : null),
+    );
+  }
+
+  // ---------------- GAD-7 and sleep history ----------------
+  async function careScale() {
+    const root = page(h('h1', 'Anxiety scale and sleep'), h('p.muted', 'Loading…'));
+    const { items } = await api('/api/log?days=120');
+    const checkins = items.filter((e) => e.type === 'checkin');
+    const scored = checkins.filter((e) => e.details.gad7?.score != null);
+    const slept = checkins.filter((e) => e.details.sleep && SLEEP_LABELS[e.details.sleep]).slice(0, 14);
+    root.replaceChildren(
+      h('h1', 'Anxiety scale and sleep'),
+      h('div.card.panel', { dataset: { ac: 'ac-slate' } },
+        h('h2', 'GAD-7 (weekly)'),
+        h('p.muted.small', 'Total 0 to 21. Standard ranges: 0-4 minimal, 5-9 mild, 10-14 moderate, 15-21 severe. Mom does not see her score.'),
+        scored.length
+          ? h('ul.log-list', scored.map((e) => h('li.log-item',
+            h('span.log-time', fmtDay(e.at)),
+            h('span.log-what', h('strong', `${e.details.gad7.score}`), ` · ${gad7Range(e.details.gad7.score)}`,
+              h('details.gad7-detail', h('summary', 'Her answers'),
+                h('ul', GAD7_ITEMS.map((q, i) => h('li', `${q}: ${GAD7_CHOICES[e.details.gad7.answers[i]] ?? 'skipped'}`))))))))
+          : h('p', 'No finished GAD-7 yet. It is offered once a week at the end of a check-in.')),
+      h('div.card.panel', { dataset: { ac: 'ac-plum' } },
+        h('h2', 'Sleep'),
+        slept.length
+          ? h('ul.log-list', slept.map((e) => h('li.log-item', h('span.log-time', fmtDay(e.at)), h('span.log-what', SLEEP_LABELS[e.details.sleep]))))
+          : h('p', 'No sleep answers yet. She is asked on her first check-in of the day.')),
+      toCare());
+    return root;
+  }
+
   // ---------------- phone numbers ----------------
   const ROLES = [['doctor', 'Her doctor'], ['pharmacy', 'Pharmacy'], ['family', 'Family'], ['other', 'Other']];
   const careContacts = () => listScreen({
@@ -401,5 +458,6 @@ export function careScreens(ctx) {
     'care-lifelines': careLifelines, 'care-lifeline': careLifeline,
     'care-contacts': careContacts, 'care-contact': careContact,
     'care-choices': careChoices,
+    'care-todos': careTodos, 'care-todo': careTodo, 'care-scale': careScale,
   };
 }

@@ -234,6 +234,8 @@ export function createApp({ db, config }) {
       greeting: getSetting(db, 'greeting', DEFAULTS.greeting),
       idleResetMinutes: Number(getSetting(db, 'idle_reset_minutes', DEFAULTS.idle_reset_minutes)),
       timeZone: getSetting(db, 'home_timezone', DEFAULTS.home_timezone),
+      // Mom's "My to-do list" button shows only once something is shared with her.
+      todosShared: db.prepare('SELECT COUNT(*) AS n FROM todos WHERE active = 1 AND shared = 1').get().n,
     });
   });
 

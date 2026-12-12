@@ -15,6 +15,11 @@ export const RED_FLAGS = {
   self_harm: { label: 'Thoughts of harming myself', help: '988' },
 };
 
+// Sleep answers (hours last night). 'skipped' records that she was asked and chose to skip.
+export const SLEEP = { lt3: 'Less than 3 hours', '3to4': '3 to 4 hours', '5to6': '5 to 6 hours', '7to8': '7 to 8 hours', gt8: 'More than 8 hours', unsure: 'Not sure', skipped: '' };
+const GAD7_EVERY_DAYS = 7;              // the GAD-7 asks about two weeks: offer it weekly
+const GAD7_NOT_NOW_HOURS = 24;          // after "Not now", offer it again the next day
+
 export const DEFAULT_CHOICES = {
   body: ['Racing heart', 'Tight chest', 'Shaky', "Can't sleep", 'Stomach upset', "Can't sit still", 'Other'],
   triggers: ['Woke up this way', 'A thought or worry', 'Something someone said', 'Health worry', 'Not sure'],
@@ -34,6 +39,7 @@ const UNDOABLE = {
   contact: { table: 'contacts', cols: ['name', 'role', 'phone', 'note', 'sort', 'active'] },
   log: { table: 'log_entries', cols: ['at', 'details_json', 'removed_at'] },
   note: { table: 'notes', cols: ['text', 'asked_at', 'removed_at'] },
+  todo: { table: 'todos', cols: ['title', 'note', 'shared', 'done_at', 'done_by', 'sort', 'active'] },
 };
 
 // Start of the day (midnight) in a time zone, as epoch ms.
@@ -314,7 +320,7 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
   }
 
   // ---------------- reorder (meds, lifelines, contacts) ----------------
-  for (const [path, table, entity] of [['meds', 'medications', 'medication'], ['lifelines', 'lifelines', 'lifeline'], ['contacts', 'contacts', 'contact']]) {
+  for (const [path, table, entity] of [['meds', 'medications', 'medication'], ['lifelines', 'lifelines', 'lifeline'], ['contacts', 'contacts', 'contact'], ['todos', 'todos', 'todo']]) {
     route('PUT', `/api/${path}/order`, 'edit', async (req, res, actor) => {
       const { ids } = await readJson(req);
       if (!Array.isArray(ids)) throw new HttpError(400, 'Expected a list.');
@@ -375,7 +381,21 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
       triggerNote: text(body.triggerNote, 500, { label: 'The note' }),
       tried: textList(body.tried, 20, 60),
       redFlags: textList(body.redFlags, 10, 20).filter((f) => RED_FLAGS[f]),
+      ...(Object.hasOwn(SLEEP, body.sleep ?? '') ? { sleep: body.sleep } : {}),
+      ...readGad7(body.gad7),
     };
+  }
+
+  // GAD-7: seven answers 0-3 (or unanswered), plus the optional "how difficult" question.
+  // The score is only set when all seven are answered, as the scale requires.
+  function readGad7(g) {
+    if (!g || typeof g !== 'object') return {};
+    if (g.notNow) return { gad7: { notNow: true } };
+    const pick = (v) => (Number.isInteger(v) && v >= 0 && v <= 3 ? v : null);
+    const answers = Array.from({ length: 7 }, (_, i) => pick(g.answers?.[i]));
+    const out = { answers, difficulty: pick(g.difficulty) };
+    if (answers.every((a) => a != null)) out.score = answers.reduce((a, b) => a + b, 0);
+    return { gad7: out };
   }
 
   // A check-in saves as she goes (so a red flag is saved even if she stops there) and is one entry.
@@ -487,8 +507,17 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
       ...checkinChoices(),
       redFlags: Object.entries(RED_FLAGS).map(([key, v]) => ({ key, ...v })),
       redflagAlerts: getSetting(db, 'redflag_alerts', '1') === '1',
+      sleepAskedToday: !!one(`SELECT 1 FROM log_entries WHERE type = 'checkin' AND removed_at IS NULL AND at >= ?
+        AND json_extract(details_json, '$.sleep') IS NOT NULL LIMIT 1`, new Date(dayStart(Date.now(), homeTimeZone())).toISOString()),
+      gad7Due: gad7Due(),
     });
   });
+
+  function gad7Due() {
+    const recent = (since, path) => !!one(`SELECT 1 FROM log_entries WHERE type = 'checkin' AND removed_at IS NULL AND at >= ?
+      AND json_extract(details_json, ?) IS NOT NULL LIMIT 1`, nowIso(-since), path);
+    return !recent(GAD7_EVERY_DAYS * 86_400_000, '$.gad7.score') && !recent(GAD7_NOT_NOW_HOURS * 3_600_000, '$.gad7.notNow');
+  }
 
   route('PUT', '/api/checkin/choices', 'edit', async (req, res, actor) => {
     const body = await readJson(req);
@@ -616,6 +645,61 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     const before = mustGet('notes', idOf(match), 'note');
     run('UPDATE notes SET removed_at = ? WHERE id = ?', nowIso(), before.id);
     audit(actor, { entity: 'note', entityId: before.id, action: 'remove', before, after: mustGet('notes', before.id, 'note') });
+    sendJson(res, 200, { ok: true });
+  });
+
+  // ---------------- to-do list ----------------
+  // Dad and Tony keep it. Items they share show on Mom's tablet, and she can tick those off.
+  function todoOut(t) {
+    return { id: t.id, title: t.title, note: t.note, shared: !!t.shared, doneAt: t.done_at, doneBy: t.done_by, active: !!t.active, sort: t.sort };
+  }
+
+  route('GET', '/api/todos', 'any', (req, res, actor) => {
+    const rows = all(`SELECT * FROM todos WHERE active = 1 ${actor.canEdit ? '' : 'AND shared = 1'}
+      ORDER BY (done_at IS NOT NULL), sort, id`);
+    sendJson(res, 200, { items: rows.map(todoOut) });
+  });
+
+  function readTodo(body, before = {}) {
+    return {
+      title: text(body.title, 200, { required: true, label: 'The item' }),
+      note: text(body.note, 1000, { label: 'The note' }),
+      shared: Object.hasOwn(body, 'shared') ? (body.shared ? 1 : 0) : before.shared ?? 0,
+    };
+  }
+
+  route('POST', '/api/todos', 'edit', async (req, res, actor) => {
+    const t = readTodo(await readJson(req));
+    const sort = (one('SELECT MAX(sort) AS s FROM todos')?.s ?? 0) + 1;
+    const { lastInsertRowid } = run('INSERT INTO todos (title, note, shared, sort) VALUES (?, ?, ?, ?)', t.title, t.note, t.shared, sort);
+    const after = mustGet('todos', Number(lastInsertRowid), 'item');
+    audit(actor, { entity: 'todo', entityId: after.id, action: 'create', after });
+    sendJson(res, 200, { item: todoOut(after) });
+  });
+
+  route('PUT', /^\/api\/todos\/(\d+)$/, 'edit', async (req, res, actor, url, match) => {
+    const before = mustGet('todos', idOf(match), 'item');
+    const t = readTodo(await readJson(req), before);
+    run('UPDATE todos SET title = ?, note = ?, shared = ? WHERE id = ?', t.title, t.note, t.shared, before.id);
+    const after = mustGet('todos', before.id, 'item');
+    audit(actor, { entity: 'todo', entityId: before.id, action: 'update', before, after });
+    sendJson(res, 200, { item: todoOut(after) });
+  });
+
+  route('POST', /^\/api\/todos\/(\d+)\/done$/, 'any', async (req, res, actor, url, match) => {
+    const before = mustGet('todos', idOf(match), 'item');
+    if (!actor.canEdit && !before.shared) throw new HttpError(404, 'No such item.');
+    const { done } = await readJson(req);
+    run('UPDATE todos SET done_at = ?, done_by = ? WHERE id = ?', done ? nowIso() : null, done ? actor.name : null, before.id);
+    const after = mustGet('todos', before.id, 'item');
+    audit(actor, { entity: 'todo', entityId: before.id, action: done ? 'done' : 'not-done', before, after });
+    sendJson(res, 200, { item: todoOut(after) });
+  });
+
+  route('DELETE', /^\/api\/todos\/(\d+)$/, 'edit', (req, res, actor, url, match) => {
+    const before = mustGet('todos', idOf(match), 'item');
+    run('UPDATE todos SET active = 0 WHERE id = ?', before.id);
+    audit(actor, { entity: 'todo', entityId: before.id, action: 'remove', before, after: mustGet('todos', before.id, 'item') });
     sendJson(res, 200, { ok: true });
   });
 
