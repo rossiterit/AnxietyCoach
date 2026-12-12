@@ -1,6 +1,10 @@
 // AnxietyCoach tablet and phone shell.
 // Principles: one thing per screen, Get help always visible, and every wake starts fresh at home.
 
+import { flushQueue, setTimeZone, h } from './lib.js';
+import { momScreens } from './mom.js';
+import { careScreens } from './care.js';
+
 const screenEl = document.getElementById('screen');
 const HEARTBEAT_MS = 5 * 60_000;
 
@@ -10,6 +14,7 @@ const state = {
   idleMinutes: 10,
   current: 'home',
   idleTimer: null,
+  viewAsMom: false,    // Dad's phone or the caregiver tablet looking at Mom's screens
 };
 
 // ---------------- API ----------------
@@ -54,20 +59,46 @@ function slot(root, name) {
   return root.querySelector(`[data-slot="${name}"]`);
 }
 
-function show(name) {
+// Screens are functions that return a node (or a promise of one). The newest call always wins,
+// so a slow load can never pop up over a screen she has already moved to.
+const ctx = { state, show: (...a) => show(...a), leaveCaregiverHome: async () => { await leaveCaregiver(); show('home'); } };
+const SCREENS = {
+  ...momScreens(ctx),
+  ...careScreens(ctx),
+  pin: renderPin,
+  caregiver: renderCaregiver,
+  soon: ({ title } = {}) => {
+    const frag = clone('t-soon');
+    slot(frag, 'title').textContent = title || '';
+    return frag;
+  },
+};
+const CAREGIVER_SCREENS = new Set(['pin', 'caregiver', 'carehome']);
+let renderSeq = 0;
+
+function isCaregiverHome() {
+  return state.me?.canEdit && !state.viewAsMom;
+}
+
+async function show(name, params = {}) {
+  if (name === 'home' && isCaregiverHome()) name = 'carehome';
+  if (name.startsWith('care') && name !== 'caregiver' && !state.me?.canEdit) name = 'home';
+  const seq = ++renderSeq;
   state.current = name;
-  screenEl.replaceChildren();
-  let frag;
-  if (name === 'home') frag = renderHome();
-  else if (name === 'help') frag = clone('t-help');
-  else if (name === 'pin') frag = renderPin();
-  else if (name === 'caregiver') frag = renderCaregiver();
-  else {
-    frag = clone('t-soon');
-    slot(frag, 'title').textContent = TITLES[name] || '';
+  let node;
+  try {
+    if (name === 'home') node = renderHome();
+    else if (SCREENS[name]) node = await SCREENS[name](params);
+    else node = SCREENS.soon({ title: TITLES[name] });
+  } catch (err) {
+    node = h('section.wrap.page', h('h1', 'Sorry'), h('p.lead', err.message || 'Something went wrong.'),
+      h('button.btn.btn-primary.back', { type: 'button', onclick: () => show('home') }, 'Back to home'));
   }
-  screenEl.append(frag);
-  document.querySelector('.foot').classList.toggle('hidden', name === 'pin' || name === 'caregiver');
+  if (seq !== renderSeq) return; // she has already moved on
+  screenEl.replaceChildren(node);
+  const caregiverish = CAREGIVER_SCREENS.has(name) || name.startsWith('care');
+  document.querySelector('.foot').classList.toggle('hidden', caregiverish || state.me?.kind === 'user');
+  document.getElementById('view-banner').classList.toggle('hidden', !(state.viewAsMom && state.me?.canEdit));
   window.scrollTo(0, 0);
 }
 
@@ -78,7 +109,11 @@ screenEl.addEventListener('click', (e) => {
 document.getElementById('get-help').addEventListener('click', () => show('help'));
 document.getElementById('caregiver').addEventListener('click', () => {
   // Signed-in caregivers (Dad's phone, Tony) go straight in; the tablet asks for the PIN.
-  show(state.me?.canEdit ? 'caregiver' : 'pin');
+  if (state.me?.canEdit) { state.viewAsMom = false; show('carehome'); } else show('pin');
+});
+document.getElementById('view-banner-back').addEventListener('click', () => {
+  state.viewAsMom = false;
+  show('carehome');
 });
 
 function timeOfDay() {
@@ -102,6 +137,7 @@ async function loadHome() {
   try {
     homeData = await api('/api/home');
     state.idleMinutes = homeData.idleResetMinutes || 10;
+    setTimeZone(homeData.timeZone);
   } catch {
     // Offline: keep what we had.
   }
@@ -128,7 +164,8 @@ function renderPin() {
         try {
           await api('/api/caregiver/pin', { method: 'POST', body: { pin: entered } });
           await refreshMe();
-          show('caregiver');
+          state.viewAsMom = false;
+          show('carehome');
           return;
         } catch (err) {
           entered = '';
@@ -197,8 +234,16 @@ function renderCaregiver() {
         loadDevices(root);
         loadHistory(root);
       } else if (action === 'done') {
-        await leaveCaregiver();
-        show('home');
+        show('carehome');
+      } else if (action === 'redflag') {
+        const on = e.target.closest('[data-on]').dataset.on === '1';
+        await api('/api/settings/redflag-alerts', { method: 'PUT', body: { on } });
+        note('settings-msg', on ? 'Red-flag messages are on.' : 'Red-flag messages are off.');
+        loadHistory(root);
+      } else if (action === 'undo') {
+        const id = e.target.closest('[data-id]').dataset.id;
+        await api(`/api/history/${id}/undo`, { method: 'POST', body: {} });
+        loadHistory(root);
       } else if (action === 'sign-out') {
         await api('/api/logout', { method: 'POST', body: {} });
         await signedOut();
@@ -215,6 +260,20 @@ function renderCaregiver() {
   return frag;
 }
 
+const UNDOABLE = new Set(['medication', 'lifeline', 'contact', 'log', 'note']);
+
+// A short, readable hint of what changed, e.g. "dose 50 mg → 75 mg".
+function summarize(it) {
+  try {
+    const b = it.before_json ? JSON.parse(it.before_json) : null;
+    const a = it.after_json ? JSON.parse(it.after_json) : null;
+    const label = a?.name || a?.title || b?.name || b?.title;
+    if (it.action === 'dose-change') return `: ${label}, dose ${b.dose || '(none)'} → ${a.dose || '(none)'}`;
+    if (label && typeof label === 'string') return `: ${label}`;
+  } catch { /* not JSON */ }
+  return '';
+}
+
 async function loadHistory(root) {
   const list = root.querySelector('[data-slot="history"]');
   try {
@@ -224,7 +283,16 @@ async function loadHistory(root) {
       const when = document.createElement('span');
       when.className = 'when';
       when.textContent = `${new Date(it.at).toLocaleString()} · `;
-      li.append(when, `${it.actor_name}: ${it.action} ${it.entity}${it.entity_id ? ` (${it.entity_id})` : ''}`);
+      li.append(when, `${it.actor_name}: ${it.action} ${it.entity}${it.entity_id ? ` (${it.entity_id})` : ''}${summarize(it)}`);
+      if (UNDOABLE.has(it.entity) && it.entity_id && !it.action.startsWith('undo') && !it.action.startsWith('log-')) {
+        li.dataset.id = it.id;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn btn-quiet';
+        b.dataset.action = 'undo';
+        b.textContent = 'Undo';
+        li.append(' ', b);
+      }
       return li;
     }));
     if (!items.length) list.textContent = 'No changes yet.';
@@ -285,7 +353,9 @@ async function refreshMe() {
 // moment, before Mom sees anything, never in the middle of what she is doing.
 async function freshStart() {
   clearTimeout(state.idleTimer);
+  state.viewAsMom = false;
   await leaveCaregiver();
+  flushQueue();
   if (await applyUpdateIfReady()) return; // the page reloads into the new version
   await loadHome();
   show('home');
@@ -329,6 +399,7 @@ function waitForInstall(reg) {
 
 function armIdle() {
   clearTimeout(state.idleTimer);
+  if (state.me?.kind === 'user') return; // Dad's phone keeps his place; fresh starts are for the tablet
   state.idleTimer = setTimeout(() => {
     if (state.current !== 'home' || document.querySelector('.choices') === null) freshStart();
     else armIdle();
@@ -340,7 +411,9 @@ for (const evt of ['pointerdown', 'keydown']) {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') freshStart();
+  if (document.visibilityState !== 'visible') return;
+  if (state.me?.kind !== 'user') freshStart();
+  else if (state.current === 'carehome') applyUpdateIfReady().then((reloading) => { if (!reloading) show('carehome'); });
 });
 
 // Tablet check-in so Tony can see it is online, charged, and current.
@@ -354,7 +427,9 @@ async function heartbeat() {
     if (fully?.isPlugged) body.charging = !!fully.isPlugged();
   } catch { /* not in Fully Kiosk */ }
   await api('/api/heartbeat', { method: 'POST', body }).catch(() => {});
+  flushQueue();
 }
+window.addEventListener('online', () => flushQueue());
 
 // ---------------- boot ----------------
 async function boot() {
@@ -370,6 +445,7 @@ async function boot() {
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
   }
   await loadHome();
+  flushQueue();
   show('home');
   armIdle();
   heartbeat();

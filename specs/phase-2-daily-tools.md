@@ -66,6 +66,12 @@ Checked in headless Chrome during the build, with screenshots at tablet and phon
 
 Needs Tony's eyes: the done-test walk-through above on the real tablet and Dad's phone; that the wording reads as calm and low-pressure; that a red-flag Telegram arrives (if choice 2 is yes).
 
+## Build results (2026-12-12)
+
+- `npm test`: 26 pass (12 new in `test/tools.test.js`).
+- Headless Chrome walk-through at tablet size (1280x800) and iPhone size: Dad adds 4 meds and 4 numbers on his phone, changes a dose through the side-by-side confirm; the tablet pairs, notes 2 meds, sees "Last taken today", notes and undoes a third, does a 6/10 check-in to the end, a 9/10 check-in with chest pain (911 card opens at once, Telegram alert queued), favorites a lifeline, runs the breathing guide, logs Balance, adds two questions and marks one asked, opens Get help with the numbers, My log, and caregiver PIN to the caregiver home. Dad's phone shows today's log with the red flag, fixes a log entry, views Mom's screens, and sees the change history. No page errors.
+- Offline: with the tablet's network cut, the meds list still opens from the offline copy, a med tap shows "Noted", waits in the queue, and reaches the server once WiFi returns.
+
 ## Ships
 
 One PR to `main`, then `scripts/deploy.sh` on the droplet. The tablet picks it up at its next wake. Real meds and numbers are entered with Dad in Phase 4; until then the screens show a friendly empty state.
