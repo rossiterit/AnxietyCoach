@@ -179,3 +179,10 @@ test('path traversal is blocked', async () => {
   assert.equal((await tony('/app/..%2F..%2Fserver%2Fdb.js')).status, 404);
   assert.equal((await tony('/open/..%2F..%2Fpackage.json')).status, 404);
 });
+
+test('the page names the build it belongs to', async () => {
+  const tony = await signInTony();
+  const r = await tony('/');
+  assert.equal(r.status, 200);
+  assert.match(r.text, /<meta name="ac-build" content="test1">/);
+});

@@ -346,6 +346,14 @@ export function createApp({ db, config }) {
     return full.startsWith(dir + path.sep) ? full : null;
   }
 
+  // The page carries the build it belongs to, so the tablet knows which version it is really
+  // running (the service worker may serve an older copy than the server's current build).
+  function serveIndex(res) {
+    const html = fs.readFileSync(path.join(APP_DIR, 'index.html'), 'utf8').replace('__BUILD__', config.buildId);
+    res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-cache' });
+    res.end(html);
+  }
+
   function serveServiceWorker(res) {
     const src = fs.readFileSync(path.join(APP_DIR, 'sw.js'), 'utf8')
       .replace('__BUILD__', JSON.stringify(config.buildId))
@@ -395,7 +403,7 @@ export function createApp({ db, config }) {
 
       // Everything else needs a signed-in person or a paired tablet. No public pages.
       if (!actor) return redirect(res, '/login');
-      if (p === '/' || p === '/index.html') return serveFile(res, path.join(APP_DIR, 'index.html'));
+      if (p === '/' || p === '/index.html') return serveIndex(res);
       if (p === '/sw.js') return serveServiceWorker(res);
       if (p === '/manifest.webmanifest') return serveFile(res, path.join(APP_DIR, 'manifest.webmanifest'));
       if (p.startsWith('/app/')) {
