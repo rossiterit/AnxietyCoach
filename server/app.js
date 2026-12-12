@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT } from './config.js';
 import { getSetting, setSetting, recordChange, nowIso } from './db.js';
+import { registerTools } from './tools.js';
+import { telegramNotifier } from './notify.js';
 import {
   hashSecret, verifySecret, newToken, sha256, newPairingCode, verifyTotp,
   isLockedOut, recordFailure, clearFailures,
@@ -16,6 +18,7 @@ const PAIRING_MINUTES = 15;
 export const DEFAULTS = {
   greeting: 'Take your time. Everything here is for you.',
   idle_reset_minutes: '10',
+  home_timezone: 'America/New_York',
 };
 
 const TYPES = {
@@ -230,6 +233,7 @@ export function createApp({ db, config }) {
     sendJson(res, 200, {
       greeting: getSetting(db, 'greeting', DEFAULTS.greeting),
       idleResetMinutes: Number(getSetting(db, 'idle_reset_minutes', DEFAULTS.idle_reset_minutes)),
+      timeZone: getSetting(db, 'home_timezone', DEFAULTS.home_timezone),
     });
   });
 
@@ -324,6 +328,9 @@ export function createApp({ db, config }) {
     setSetting(db, actor, 'idle_reset_minutes', String(m));
     sendJson(res, 200, { ok: true });
   });
+
+  // ---- Phase 2: Mom's daily tools ----
+  registerTools({ route, db, readJson, sendJson, HttpError, audit, notify: config.notify || telegramNotifier() });
 
   // ---------- static files ----------
   function serveFile(res, file, { cache = 'no-cache' } = {}) {

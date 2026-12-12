@@ -1,0 +1,243 @@
+// Phase 2: Mom's daily tools.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { openMemoryDb } from '../server/db.js';
+import { createApp } from '../server/app.js';
+import { hashSecret, newTotpSecret, totpCode } from '../server/security.js';
+
+let server, base, db;
+const totp = newTotpSecret();
+const alerts = [];
+
+before(async () => {
+  db = openMemoryDb();
+  db.prepare("INSERT INTO users (username, display_name, role, password_hash, totp_secret) VALUES ('tony','Tony','admin',?,?)")
+    .run(hashSecret('correct horse battery'), totp);
+  db.prepare("INSERT INTO users (username, display_name, role, password_hash) VALUES ('dad','Dad','caregiver',?)")
+    .run(hashSecret('dads long password'));
+  const config = {
+    buildId: 'test1', cookieSecure: false, origin: '', userSessionDays: 90, caregiverPinMinutes: 15,
+    notify: (msg) => alerts.push(msg),
+  };
+  server = http.createServer(createApp({ db, config }));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+  await signIn();
+});
+after(() => server.close());
+
+function browser() {
+  const jar = {};
+  return async function req(path, { method = 'GET', body } = {}) {
+    const res = await fetch(base + path, {
+      method, redirect: 'manual',
+      headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        Cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; '),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    for (const c of res.headers.getSetCookie()) {
+      const [pair] = c.split(';');
+      const [k, v] = pair.split('=');
+      if (v) jar[k] = v; else delete jar[k];
+    }
+    const text = await res.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch { /* html */ }
+    return { status: res.status, json };
+  };
+}
+
+let tony, dad, tablet;
+const id = (p) => `${p}-${Math.random().toString(36).slice(2, 12)}`;
+
+async function signIn() {
+  tony = browser();
+  await tony('/api/login', { method: 'POST', body: { username: 'tony', password: 'correct horse battery', code: totpCode(totp) } });
+  dad = browser();
+  await dad('/api/login', { method: 'POST', body: { username: 'dad', password: 'dads long password' } });
+  const { json: { code } } = await tony('/api/devices/pairing-code', { method: 'POST', body: { name: "Mom's tablet" } });
+  tablet = browser();
+  assert.equal((await tablet('/api/pair', { method: 'POST', body: { code } })).status, 200);
+  await tony('/api/settings/caregiver-pin', { method: 'PUT', body: { pin: '4821' } });
+}
+
+test('Dad adds meds; Mom sees them but cannot edit them', async () => {
+  let r = await dad('/api/meds', { method: 'POST', body: { name: 'Sertraline', dose: '50 mg', purpose: 'Anxiety', schedule: 'Morning', prescriber: 'Dr. Lee' } });
+  assert.equal(r.status, 200);
+  await dad('/api/meds', { method: 'POST', body: { name: 'Melatonin', dose: '3 mg', schedule: 'Bedtime' } });
+  assert.equal((await dad('/api/meds', { method: 'POST', body: { name: '' } })).status, 400);
+
+  const { json: { items } } = await tablet('/api/meds');
+  assert.deepEqual(items.map((m) => m.name), ['Sertraline', 'Melatonin']);
+  assert.equal(items[0].lastTaken, null);
+
+  assert.equal((await tablet('/api/meds', { method: 'POST', body: { name: 'X' } })).status, 403);
+  assert.equal((await tablet(`/api/meds/${items[0].id}`, { method: 'PUT', body: { name: 'X', dose: '1' } })).status, 403);
+  assert.equal((await tablet(`/api/meds/${items[0].id}/stop`, { method: 'POST', body: {} })).status, 403);
+});
+
+test('a dose change needs the side-by-side confirm', async () => {
+  const { json: { items } } = await dad('/api/meds');
+  const med = items.find((m) => m.name === 'Sertraline');
+  const edit = { name: 'Sertraline', dose: '75 mg', purpose: 'Anxiety', schedule: 'Morning', prescriber: 'Dr. Lee' };
+  let r = await dad(`/api/meds/${med.id}`, { method: 'PUT', body: edit });
+  assert.equal(r.status, 409);
+  assert.deepEqual([r.json.oldDose, r.json.newDose], ['50 mg', '75 mg']);
+  assert.equal((await dad('/api/meds')).json.items.find((m) => m.id === med.id).dose, '50 mg');
+
+  r = await dad(`/api/meds/${med.id}`, { method: 'PUT', body: { ...edit, confirmDose: '75 mg' } });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.item.dose, '75 mg');
+  // Non-dose edits go straight through.
+  r = await dad(`/api/meds/${med.id}`, { method: 'PUT', body: { ...edit, schedule: 'Morning, with food' } });
+  assert.equal(r.status, 200);
+
+  const { json: { items: hist } } = await tony('/api/history?limit=20');
+  assert.ok(hist.some((h) => h.action === 'dose-change' && h.actor_name === 'Dad'));
+});
+
+test('Mom notes her meds once; last taken shows; an offline replay does not double log', async () => {
+  const { json: { items } } = await tablet('/api/meds');
+  const batchId = id('b');
+  const body = { batchId, medIds: items.map((m) => m.id) };
+  let r = await tablet('/api/log/meds', { method: 'POST', body });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.items.length, 2);
+  r = await tablet('/api/log/meds', { method: 'POST', body }); // the same tap sent again
+  assert.equal(r.status, 200);
+
+  const { json: { items: log } } = await tablet('/api/log');
+  assert.equal(log.filter((e) => e.type === 'med').length, 2);
+  const meds = (await tablet('/api/meds')).json.items;
+  assert.ok(meds.every((m) => m.lastTaken));
+  assert.equal(log[0].enteredBy, "Mom's tablet");
+});
+
+test('Mom can undo her own tap right away, but not later and not someone else\'s', async () => {
+  const { json: { items: meds } } = await tablet('/api/meds');
+  const batchId = id('b');
+  await tablet('/api/log/meds', { method: 'POST', body: { batchId, medIds: [meds[1].id] } });
+  let r = await tablet('/api/log/undo-batch', { method: 'POST', body: { batchId } });
+  assert.equal(r.json.removed, 1);
+  assert.equal((await tablet('/api/log')).json.items.filter((e) => e.type === 'med').length, 2);
+
+  // An old tap: only Dad or Tony can fix it.
+  const old = (await tablet('/api/log')).json.items[0];
+  db.prepare('UPDATE log_entries SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 10 * 60_000).toISOString(), old.id);
+  assert.equal((await tablet(`/api/log/${old.id}/undo`, { method: 'POST', body: {} })).status, 403);
+
+  // Dad fixes the time, then removes it, then restores it; each is in the history and can be undone.
+  const at = new Date(Date.now() - 3_600_000).toISOString();
+  assert.equal((await dad(`/api/log/${old.id}`, { method: 'PUT', body: { at } })).status, 200);
+  assert.equal((await dad(`/api/log/${old.id}`, { method: 'DELETE' })).status, 200);
+  assert.ok(!(await tablet('/api/log')).json.items.some((e) => e.id === old.id));
+  const { json: { items: hist } } = await dad('/api/history?limit=5');
+  const removal = hist.find((h) => h.action === 'remove' && h.entity === 'log');
+  assert.equal((await dad(`/api/history/${removal.id}/undo`, { method: 'POST', body: {} })).status, 200);
+  const back = (await tablet('/api/log')).json.items.find((e) => e.id === old.id);
+  assert.equal(back.at, at);
+  // The tablet without the PIN can't correct the log.
+  assert.equal((await tablet(`/api/log/${old.id}`, { method: 'DELETE' })).status, 403);
+});
+
+test('a check-in saves as one entry and keeps filling in', async () => {
+  const clientId = id('c');
+  let r = await tablet('/api/log/checkin', { method: 'POST', body: { clientId, level: 6 } });
+  assert.equal(r.status, 200);
+  r = await tablet('/api/log/checkin', { method: 'POST', body: { clientId, level: 6, body: ['Shaky', 'Shaky'], tried: ['Meds'] } });
+  assert.equal(r.status, 200);
+  const entries = (await tablet('/api/log')).json.items.filter((e) => e.type === 'checkin');
+  assert.equal(entries.length, 1);
+  assert.deepEqual(entries[0].details.body, ['Shaky']);
+  assert.equal((await tablet('/api/log/checkin', { method: 'POST', body: { clientId: id('c'), level: 11 } })).status, 400);
+  assert.equal(alerts.length, 0, 'no alert without a red flag');
+  // Someone else can't overwrite it.
+  assert.equal((await dad('/api/log/checkin', { method: 'POST', body: { clientId, level: 1 } })).status, 409);
+});
+
+test('a red flag sends Tony one Telegram message and is never dropped', async () => {
+  const clientId = id('c');
+  await tablet('/api/log/checkin', { method: 'POST', body: { clientId, level: 9, redFlags: ['chest_pain', 'bogus'] } });
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0], /chest pain/);
+  assert.match(alerts[0], /911/);
+  // Later answers without the flag keep it, and don't alert again.
+  await tablet('/api/log/checkin', { method: 'POST', body: { clientId, level: 9, body: ['Racing heart'] } });
+  assert.equal(alerts.length, 1);
+  const e = (await tablet('/api/log')).json.items.find((x) => x.type === 'checkin' && x.details.level === 9);
+  assert.deepEqual(e.details.redFlags, ['chest_pain']);
+  // A new flag on the same check-in alerts once more.
+  await tablet('/api/log/checkin', { method: 'POST', body: { clientId, level: 9, redFlags: ['self_harm'] } });
+  assert.equal(alerts.length, 2);
+  assert.match(alerts[1], /harming/);
+});
+
+test('check-in choices are editable by caregivers; red flags are fixed', async () => {
+  let r = await tablet('/api/checkin/choices');
+  assert.ok(r.json.body.includes('Racing heart'));
+  assert.equal(r.json.redFlags.length, 5);
+  assert.equal((await tablet('/api/checkin/choices', { method: 'PUT', body: { body: ['a'], triggers: ['b'], tried: ['c'] } })).status, 403);
+  assert.equal((await dad('/api/checkin/choices', { method: 'PUT', body: { body: [], triggers: ['b'], tried: ['c'] } })).status, 400);
+  r = await dad('/api/checkin/choices', { method: 'PUT', body: { body: ['Racing heart', 'Dizzy'], triggers: ['Not sure'], tried: ['Nothing yet'] } });
+  assert.equal(r.status, 200);
+  r = await tablet('/api/checkin/choices');
+  assert.deepEqual(r.json.body, ['Racing heart', 'Dizzy']);
+  assert.equal(r.json.redFlags.length, 5);
+});
+
+test('lifelines: starters exist, Mom sets favorites and logs one, Dad edits', async () => {
+  let { json: { items } } = await tablet('/api/lifelines');
+  assert.deepEqual(items.map((l) => l.title), ['Slow breathing', 'A Balance meditation', 'Notice and name it', 'Look around: 5 things']);
+  const balance = items[1];
+  assert.equal((await tablet(`/api/lifelines/${balance.id}/favorite`, { method: 'POST', body: { favorite: true } })).status, 200);
+  ({ json: { items } } = await tablet('/api/lifelines'));
+  assert.equal(items[0].title, 'A Balance meditation', 'favorites come first');
+
+  const r = await tablet('/api/log/lifeline', { method: 'POST', body: { clientId: id('l'), lifelineId: balance.id } });
+  assert.equal(r.json.item.details.title, 'A Balance meditation');
+
+  assert.equal((await tablet(`/api/lifelines/${balance.id}`, { method: 'PUT', body: { title: 'x', steps: ['y'] } })).status, 403);
+  assert.equal((await dad(`/api/lifelines/${balance.id}`, { method: 'PUT', body: { title: 'Balance', kind: 'steps', steps: ['Open Balance', 'Tap Sleep'] } })).status, 200);
+  assert.equal((await dad('/api/lifelines', { method: 'POST', body: { title: 'Empty', kind: 'steps', steps: [] } })).status, 400);
+});
+
+test("Mom's notes and questions are hers to add, edit, mark asked, and remove", async () => {
+  let r = await tablet('/api/notes', { method: 'POST', body: { kind: 'question', text: 'Can I take melatonin with sertraline?' } });
+  assert.equal(r.status, 200);
+  const qid = r.json.id;
+  assert.equal((await tablet(`/api/notes/${qid}/asked`, { method: 'POST', body: { asked: true } })).status, 200);
+  let items = (await dad('/api/notes')).json.items;
+  assert.ok(items.find((n) => n.id === qid).askedAt);
+  assert.equal((await tablet(`/api/notes/${qid}`, { method: 'PUT', body: { text: 'Edited' } })).status, 200);
+  assert.equal((await tablet(`/api/notes/${qid}`, { method: 'DELETE' })).status, 200);
+  items = (await tablet('/api/notes')).json.items;
+  assert.ok(!items.some((n) => n.id === qid));
+});
+
+test('phone numbers: caregivers edit, everyone sees', async () => {
+  assert.equal((await tablet('/api/contacts', { method: 'POST', body: { name: 'Dr. Lee', role: 'doctor', phone: '555-0100' } })).status, 403);
+  assert.equal((await tablet('/api/caregiver/pin', { method: 'POST', body: { pin: '4821' } })).status, 200);
+  assert.equal((await tablet('/api/contacts', { method: 'POST', body: { name: 'Dr. Lee', role: 'doctor', phone: '555-0100' } })).status, 200);
+  assert.equal((await tablet('/api/contacts', { method: 'POST', body: { name: 'Nobody', role: 'family', phone: '' } })).status, 400);
+  await tablet('/api/caregiver/exit', { method: 'POST', body: {} });
+  const { json: { items } } = await tablet('/api/contacts');
+  assert.equal(items[0].phone, '555-0100');
+});
+
+test('a stopped med leaves the list but keeps its history, and the stop can be undone', async () => {
+  const med = (await dad('/api/meds')).json.items.find((m) => m.name === 'Melatonin');
+  await dad(`/api/meds/${med.id}/stop`, { method: 'POST', body: {} });
+  assert.ok(!(await tablet('/api/meds')).json.items.some((m) => m.id === med.id));
+  assert.ok((await dad('/api/meds?all=1')).json.items.some((m) => m.id === med.id && !m.active));
+  assert.ok((await tablet('/api/log')).json.items.some((e) => e.refId === med.id));
+  const stop = (await dad('/api/history?limit=5')).json.items.find((h) => h.action === 'stop');
+  await dad(`/api/history/${stop.id}/undo`, { method: 'POST', body: {} });
+  assert.ok((await tablet('/api/meds')).json.items.some((m) => m.id === med.id));
+});
+
+test('home tells the app which time zone to show', async () => {
+  assert.equal((await tablet('/api/home')).json.timeZone, 'America/New_York');
+});

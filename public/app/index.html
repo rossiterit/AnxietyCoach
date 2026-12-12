@@ -16,6 +16,11 @@
   <!-- Get help sits apart from everything else and is on every screen. -->
   <button id="get-help" class="get-help" type="button">Get help</button>
 
+  <div id="view-banner" class="view-banner hidden">
+    <span>You're seeing Mom's screens.</span>
+    <button id="view-banner-back" class="btn btn-secondary" type="button">Back to caregiver</button>
+  </div>
+
   <main id="screen" aria-live="polite"></main>
 
   <footer class="foot">
@@ -48,38 +53,15 @@
         <span class="choice-sub">Breathing and other things that help</span>
       </button>
     </section>
+    <div class="wrap home-extra">
+      <button class="btn btn-secondary" data-go="mylog">My log</button>
+    </div>
   </template>
 
   <template id="t-soon">
     <section class="wrap page">
       <h1 data-slot="title"></h1>
       <p class="lead">This part is still being set up. Everything else is right where you left it.</p>
-      <button class="btn btn-primary back" data-go="home">Back to home</button>
-    </section>
-  </template>
-
-  <template id="t-help">
-    <section class="wrap page help">
-      <h1>Getting help</h1>
-      <p class="lead">This tablet can't make calls. Use your phone, or ask Dad.</p>
-      <div class="help-list">
-        <div class="card help-item" data-ac="help">
-          <p class="when">Chest pain, trouble breathing, sudden confusion, a fall, numbness or weakness, slurred speech, or a drooping face</p>
-          <p class="do"><span class="num">911</span> <span class="txt">Call 911 now. Then tell Dad.</span></p>
-        </div>
-        <div class="card help-item" data-ac="ac-plum">
-          <p class="when">Thinking about harming yourself, not wanting to be alive, or not feeling safe</p>
-          <p class="do"><span class="num">988</span> <span class="txt">Call or text 988, any time, day or night. If you are in danger, call 911.</span></p>
-        </div>
-        <div class="card help-item" data-ac="ac-gold">
-          <p class="when">You can't keep fluids down</p>
-          <p class="do"><span class="txt">Call your doctor today. If you also feel faint or confused, call 911.</span></p>
-        </div>
-        <div class="card help-item" data-ac="ac-slate">
-          <p class="when">Anxiety feels worse or different, and none of the above</p>
-          <p class="do"><span class="txt">Call your doctor's office.</span></p>
-        </div>
-      </div>
       <button class="btn btn-primary back" data-go="home">Back to home</button>
     </section>
   </template>
@@ -126,6 +108,11 @@
         <label for="idle-input">Return to the home screen after this many idle minutes</label>
         <input id="idle-input" type="number" min="2" max="120">
         <button class="btn btn-secondary" data-action="save-idle">Save</button>
+        <label>Telegram message to Tony when a check-in has a red flag</label>
+        <div class="row">
+          <button class="btn btn-secondary" data-action="redflag" data-on="1">On</button>
+          <button class="btn btn-secondary" data-action="redflag" data-on="0">Off</button>
+        </div>
         <div class="note hidden" data-slot="settings-msg" role="status"></div>
       </div>
 
@@ -136,7 +123,7 @@
 
       <p class="version" data-slot="version"></p>
       <div class="row">
-        <button class="btn btn-primary" data-action="done">Done</button>
+        <button class="btn btn-primary" data-action="done">Back to caregiver home</button>
         <button class="btn btn-quiet user-only hidden" data-action="sign-out">Sign out</button>
       </div>
     </section>
