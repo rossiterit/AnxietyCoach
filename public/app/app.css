@@ -281,6 +281,12 @@ button.link { font: inherit; color: inherit; background: none; border: 0; paddin
 .pill-section { margin: 1rem 0; }
 .pill-window { font-family: var(--sans); font-size: 1rem; font-weight: 400; }
 .pill-list { display: grid; gap: .8rem; margin-top: .6rem; }
+.pill-wrap { display: flex; gap: .6rem; align-items: stretch; }
+.pill-wrap .pill-row { flex: 1; min-width: 0; }
+.pill-q {
+  flex: none; width: 4.2rem; border-radius: 1rem; font: inherit; font-weight: 700; font-size: 1.6rem;
+  background: var(--lift); color: var(--ac-slate); border: 3px solid var(--ac-slate); cursor: pointer;
+}
 .pill-row[disabled] { cursor: default; opacity: 1; }
 .pill-row[aria-pressed="true"] .check { background: var(--ac-green); border-color: var(--ac-green); color: var(--lift); }
 .pill-row[aria-pressed="true"] .check::after { content: "✓"; }

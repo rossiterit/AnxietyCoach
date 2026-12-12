@@ -123,7 +123,10 @@ export function momScreens(ctx) {
         h('span.med-name', m.name, m.dose ? h('span.med-dose', ` ${m.dose}`) : null),
         sub ? h(taken ? 'span.med-last' : 'span.med-line', sub) : null));
     if (!taken) b.addEventListener('click', onTap);
-    return b;
+    // A ? beside each pill opens just that medicine in the guide (a sibling, since buttons can't nest).
+    const q = h('button.pill-q', { type: 'button', 'aria-label': `What ${m.name} is for` }, '?');
+    q.addEventListener('click', () => show('guide', { from: 'meds', params: {}, only: m.id }));
+    return h('div.pill-wrap', b, q);
   }
 
   function pillNotes(m, slot, windows) {
@@ -161,13 +164,16 @@ export function momScreens(ctx) {
   }
 
   // ---------------- the "?" medicine guide (read-only, never caregiver notes) ----------------
-  async function guide({ from, params } = {}) {
+  async function guide({ from, params, only } = {}) {
     const root = page(h('h1', 'My medicines'), loading());
-    const { items } = await load('/api/meds', { items: [] });
+    const all = (await load('/api/meds', { items: [] })).items;
+    const one = only != null ? all.filter((m) => m.id === only) : [];
+    const items = one.length ? one : all;
     const data = await load('/api/meds/today', null);
     const windows = data?.windows || {};
     const back = h('button.btn.btn-primary.back', { type: 'button', onclick: () => show(from && from !== 'guide' ? from : 'home', params || {}) }, 'Back');
-    root.replaceChildren(h('h1', 'My medicines'), h('p.lead', 'What each one is for, and when you take it.'));
+    root.replaceChildren(...[h('h1', one.length ? 'About this medicine' : 'My medicines'),
+      one.length ? null : h('p.lead', 'What each one is for, and when you take it.')].filter(Boolean));
     if (!items.length) root.append(h('p.lead', 'Your medicines will show here once Dad adds them.'));
     root.append(h('div.guide-list', items.map((m) => {
       const when = (m.slots || []).map((sl) => (sl === 'prn' ? 'As needed' : `${SLOT_LABELS[sl]} (${windows[sl] ? windowText(windows[sl]) : ''})`));
@@ -182,7 +188,9 @@ export function momScreens(ctx) {
         when.length || m.schedule ? h('p', h('strong', 'When: '), [when.join(', '),
           (m.schedule && !(m.slots || []).some((sl) => m.schedule.toLowerCase().includes(SLOT_LABELS[sl].toLowerCase()))) ? m.schedule : ''].filter(Boolean).join(' · ')) : null,
         plan.length ? h('p', h('strong', "Our plan: "), plan.join(', ')) : null);
-    })), back);
+    })), one.length && all.length > 1
+      ? h('div.row.wrap-row', back, h('button.btn.btn-secondary', { type: 'button', onclick: () => show('guide', { from, params }) }, 'See all my medicines'))
+      : back);
     return root;
   }
 
