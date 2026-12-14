@@ -312,12 +312,19 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
 
   // Count the bottle ('set', after a pill count) or add a refill ('add').
   route('POST', /^\/api\/meds\/(\d+)\/supply$/, 'edit', async (req, res, actor, url, match) => {
-    const main = mainOf(mustGet('medications', idOf(match), 'medicine'));
-    if (!main.track_supply) throw new HttpError(400, 'Turn on counting for this medicine first.');
+    let main = mainOf(mustGet('medications', idOf(match), 'medicine'));
     const { kind, amount } = await readJson(req);
     if (kind !== 'set' && kind !== 'add') throw new HttpError(400, 'Choose a count or a refill.');
     const n = num(amount, { min: kind === 'add' ? 0.25 : 0, max: 100000, label: 'The number' });
     if (n == null) throw new HttpError(400, 'Enter a number.');
+    if (!main.track_supply) {
+      // Typing a count on the Medicines list is how Dad starts counting a medicine.
+      if (kind !== 'set') throw new HttpError(400, 'Count what is on hand first.');
+      run('UPDATE medications SET track_supply = 1 WHERE id = ?', main.id);
+      const after = mustGet('medications', main.id, 'medicine');
+      audit(actor, { entity: 'medication', entityId: main.id, action: 'update', before: main, after });
+      main = after;
+    }
     addSupply(actor, main.id, kind, n);
     // A refill or a fresh count re-arms the alert (an undone dose doesn't, so no repeats).
     if (!supplyOf(main).low) run('UPDATE medications SET low_alerted = 0 WHERE id = ?', main.id);

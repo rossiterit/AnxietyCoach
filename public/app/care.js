@@ -201,23 +201,31 @@ export function careScreens(ctx) {
     return root;
   }
 
-  // How many are on hand, with − and + (or type the number). Saves a moment after the last tap,
-  // as one hand count, so a few taps make one entry in the change history.
+  // How many are on hand, with ▼ and ▲ (or type the number). Saves a moment after the last tap,
+  // as one hand count, so a few taps make one entry in the change history. Two strengths that share
+  // a bottle show the same count and stay in step. Typing a count on a medicine that isn't counted
+  // yet starts counting it.
+  const invBoxes = new Map(); // bottle id -> [{ box, status }]
   function inventory(m, { big = false } = {}) {
-    const s = m.supply;
-    let value = s.count == null ? null : Math.round(s.count * 4) / 4;
+    const s = m.supply || { count: null, unit: m.unit || 'tablets' };
+    const bottle = m.shares_with || m.id;
+    const value = s.count == null ? null : Math.round(s.count * 4) / 4;
     const box = h('input.inv-num', { type: 'number', inputMode: 'decimal', min: 0, step: 'any', value: value == null ? '' : String(value), placeholder: '?', 'aria-label': `${m.name} on hand` });
-    const status = h('span.inv-status.muted', s.count == null ? 'Not counted yet' : s.unit);
+    const status = h('span.inv-status.muted', s.count == null ? 'Not counted yet' : m.shares_with ? `${s.unit} · shared bottle` : s.unit);
+    const peers = invBoxes.get(bottle) || [];
+    peers.push({ box, status });
+    invBoxes.set(bottle, peers);
     let timer = null;
     const save = () => {
       clearTimeout(timer);
+      for (const p of invBoxes.get(bottle)) if (p.box !== box) p.box.value = box.value;
       timer = setTimeout(async () => {
         const n = Number(box.value);
         if (box.value === '' || !Number.isFinite(n) || n < 0) return;
         status.textContent = 'Saving…';
         try {
           await api(`/api/meds/${m.id}/supply`, { method: 'POST', body: { kind: 'set', amount: n } });
-          status.textContent = `${s.unit} · saved`;
+          for (const p of invBoxes.get(bottle)) p.status.textContent = `${s.unit} · saved`;
         } catch (x) { status.textContent = x.message; }
       }, 1200);
     };
@@ -231,14 +239,14 @@ export function careScreens(ctx) {
   }
 
   // ---------------- medicines ----------------
-  const careMeds = () => listScreen({
+  const careMeds = () => { invBoxes.clear(); return listScreen({
     title: 'Medicines', lead: 'Mom sees these, in this order, under "Take my meds".',
     path: '/api/meds', editScreen: 'care-med', addLabel: 'Add a medicine', hideLabel: 'Stopped',
     describe: (m) => [m.dose, m.schedule, m.shares_with ? 'shares a bottle' : null, m.supply?.low && !m.shares_with ? 'running low' : null].filter(Boolean).join(' · ')
       + (m.lastTaken ? ` · last taken ${fmtWhen(m.lastTaken)}` : ''),
-    // On hand, right in the list. Not for a medicine that shares another's bottle, or one that isn't counted.
-    extra: (m) => (m.supply && !m.shares_with ? inventory(m) : null),
-  });
+    // On hand, right in the list, for every current medicine.
+    extra: (m) => inventory(m),
+  }); };
 
   async function careMed({ item: m, draft }) {
     // Draft values (coming back from the dose check) win over the saved medicine.
@@ -325,6 +333,9 @@ export function careScreens(ctx) {
       careNote.el,
       h('h2', 'Supply'),
       fresh?.supply && !fresh.shares_with ? supplyPanel(fresh) : null,
+      fresh?.supply && fresh.shares_with ? h('div.card.panel.supply', { dataset: { ac: 'ac-green' } },
+        h('h3', 'On hand (shared bottle)'), inventory(fresh, { big: true }),
+        h('p.muted.small', 'This is the same count as the other strength that uses this bottle.')) : null,
       sharesWith.el, perDose.el, sharedNote, ownBottle,
       err,
       h('div.row.wrap-row', btn('Save', save, 'btn-primary'), btn('Cancel', () => show('care-meds')),
