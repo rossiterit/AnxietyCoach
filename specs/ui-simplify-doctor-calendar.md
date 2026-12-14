@@ -39,3 +39,12 @@ Requested by Tony, 12-13. Readings chosen where the ask was open are marked *(re
 2. Under **Settings for my calendars** on the left, click the calendar.
 3. Scroll to **Integrate calendar** and copy **Secret address in iCal format**.
 4. Paste it into the app as above. Anyone with that address can read the calendar, so don't send it in chat or email; if it leaks, use **Reset** next to it in Google and paste the new one.
+
+## Round 2 (Tony, 12-13)
+- **Pages that log something** (a lifeline's steps, breathing, writing a note): the log button ("I did this", "Save") is a large white button with a dark border and a shadow; Back or Cancel is about half the size. *(reading)* The check-in pages keep their bottom bar from round 1.
+- **Doctor's mode date range**: From and To dates (default the last 7 days) plus quick "7 days" and "30 days". The range filters Current medicines and the check-ins.
+- **On plan?** column at the far right of Current medicines:
+  - Scheduled medicines: share of scheduled doses taken in the range. **Yes** at 95% or more, otherwise **No** with the percent. A time counts only once its window has closed, and days before the app's first logged dose aren't counted.
+  - As-needed medicines: **Yes** unless a dose came sooner than the plan allows ("No, 1 early").
+  - Always a link ("2 missed", "Details", "When taken") to a page for that medicine: each day in the range, the time each scheduled dose was taken or **Missed**, and any extra doses. As-needed medicines list each dose and whether it was sooner than the plan.
+- The "For" column moved under the medicine name and "Last taken" was dropped (the detail page shows every time) so the page still fits.

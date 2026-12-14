@@ -560,7 +560,7 @@ export function momScreens(ctx) {
   }
 
   function didThis(lifeline, extra = {}) {
-    const btn = h('button.btn.btn-primary.big', {
+    const btn = h('button.btn.btn-log', {
       type: 'button',
       onclick: async () => {
         btn.disabled = true;
@@ -617,9 +617,9 @@ export function momScreens(ctx) {
       l.summary ? h('p.lead', l.summary) : null,
       h('ol.steps', l.steps.map((s) => h('li', s))),
       app ? app.msg : null,
-      h('div.row.wrap-row',
+      h('div.row.wrap-row.log-buttons',
         app ? app.btn : didThis(l),
-        h('button.btn.btn-secondary', { type: 'button', onclick: () => show('calmer') }, 'Back')),
+        h('button.btn.btn-secondary.btn-back-small', { type: 'button', onclick: () => show('calmer') }, 'Back')),
     );
   }
 
@@ -638,7 +638,7 @@ export function momScreens(ctx) {
     const circle = h('div.breath-circle');
     const word = h('p.breath-word', 'Get comfortable');
     const stage = h('div.breath', circle, word);
-    const controls = h('div.row.wrap-row');
+    const controls = h('div.row.wrap-row.log-buttons');
     const root = page(h('h1', l.title), stage, controls);
     let timers = [];
     const clear = () => { timers.forEach(clearTimeout); timers = []; };
@@ -661,13 +661,13 @@ export function momScreens(ctx) {
       circle.className = 'breath-circle';
       word.textContent = 'Another round?';
       controls.replaceChildren(
-        h('button.btn.btn-primary.big', { type: 'button', onclick: round }, 'Another round'),
         didThis(l),
-        h('button.btn.btn-secondary', { type: 'button', onclick: () => show('calmer') }, 'Back'));
+        h('button.btn.btn-secondary.big', { type: 'button', onclick: round }, 'Another round'),
+        h('button.btn.btn-secondary.btn-back-small', { type: 'button', onclick: () => show('calmer') }, 'Back'));
     }
 
     controls.append(h('button.btn.btn-primary.big', { type: 'button', onclick: round }, 'Start'),
-      h('button.btn.btn-secondary', { type: 'button', onclick: () => show('calmer') }, 'Back'));
+      h('button.btn.btn-secondary.btn-back-small', { type: 'button', onclick: () => show('calmer') }, 'Back'));
     return root;
   }
 
@@ -725,7 +725,7 @@ export function momScreens(ctx) {
     const k = note?.kind || kind;
     const box = h('textarea.big-text', { id: 'note-text', rows: 5, maxLength: 2000, value: note?.text || '' });
     const msg = h('p.note.warn.hidden');
-    const save = h('button.btn.btn-primary.big', {
+    const save = h('button.btn.btn-log', {
       type: 'button',
       onclick: async () => {
         if (!box.value.trim()) { msg.textContent = 'Write something first, or tap Cancel.'; msg.classList.remove('hidden'); return; }
@@ -754,7 +754,7 @@ export function momScreens(ctx) {
       h('h1', note ? 'Edit' : k === 'question' ? 'A question for my doctor' : 'A note'),
       h('label', { htmlFor: 'note-text' }, k === 'question' ? 'Your question' : 'Your note'),
       box, msg,
-      h('div.row.wrap-row', save, h('button.btn.btn-secondary', { type: 'button', onclick: () => show('notes') }, 'Cancel'), remove),
+      h('div.row.wrap-row.log-buttons', save, h('button.btn.btn-secondary.btn-back-small', { type: 'button', onclick: () => show('notes') }, 'Cancel'), remove),
     );
   }
 

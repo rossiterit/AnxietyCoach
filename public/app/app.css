@@ -407,3 +407,27 @@ button.link { font: inherit; color: inherit; background: none; border: 0; paddin
 .care-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; margin-bottom: .6rem; }
 .care-head .row { margin-top: 0; }
 .care-head h1 { margin-bottom: 0; }
+
+/* Doctor's mode: date range, On plan column, and the per-medicine detail */
+.dr-head { justify-content: space-between; }
+.dr-range { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; font-size: .85rem; }
+.dr-date { font: inherit; font-size: .85rem; padding: .35rem .5rem; border: 2px solid var(--line); border-radius: 10px; background: var(--lift); color: var(--ink); }
+.dr-range .btn.small { min-height: 2.4rem; }
+.dr-sub { font-family: var(--sans); font-size: .8rem; font-weight: 400; }
+.dr-plan { white-space: nowrap; }
+.dr-table .yes { color: var(--ac-green); font-weight: 700; }
+.dr-table .no, .dr-table td.no { color: var(--help); font-weight: 700; }
+.dr-link { color: var(--ac-slate); text-decoration: underline; font-size: .75rem; }
+.dr-scroll { max-height: 11rem; overflow: auto; }
+.dr-scroll.tall { max-height: calc(100vh - 15rem); }
+
+/* Pages that log something: the log button pops out in white, Back is small and quiet */
+.btn.btn-log {
+  background: var(--lift); color: var(--ink); border: 3px solid var(--ink); font-weight: 700;
+  min-height: 4.2rem; font-size: 1.2rem; padding: .8rem 2.2rem; box-shadow: 0 6px 16px rgba(51, 41, 31, .18);
+}
+.btn.btn-back-small { min-height: 2.6rem; font-size: .85rem; padding: .3rem 1rem; }
+.log-buttons { align-items: center; }
+.dr-for { display: block; color: var(--muted); font-size: .7rem; }
+.dr-table td { padding-top: .25rem; padding-bottom: .25rem; }
+.dr-foot { font-size: .68rem; color: var(--muted); margin-top: .3rem; max-width: none; }
