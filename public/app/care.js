@@ -158,41 +158,86 @@ export function careScreens(ctx) {
   }
 
   // ---------------- shared list editor (meds, lifelines, phone numbers) ----------------
-  async function listScreen({ title, lead, path, editScreen, addLabel, describe, hideLabel }) {
+  // Each row has a position box, like Jira's admin lists: type 1 to put it first.
+  async function listScreen({ title, lead, path, editScreen, addLabel, describe, hideLabel, extra }) {
     const root = page(h('h1', title), h('p.muted', 'Loading…'));
     const { items } = await api(`${path}${path === '/api/contacts' ? '' : '?all=1'}`);
     const active = items.filter((i) => i.active !== false && i.active !== 0);
-    const move = async (i, dir) => {
+    const err = errBox();
+    const moveTo = async (i, to) => {
       const ids = active.map((x) => x.id);
-      const j = i + dir;
-      if (j < 0 || j >= ids.length) return;
-      [ids[i], ids[j]] = [ids[j], ids[i]];
-      await api(`${path}/order`, { method: 'PUT', body: { ids } });
-      show(ctx.state.current);
+      const j = Math.max(0, Math.min(ids.length - 1, to));
+      if (j === i) return;
+      const [id] = ids.splice(i, 1);
+      ids.splice(j, 0, id);
+      try {
+        await api(`${path}/order`, { method: 'PUT', body: { ids } });
+        show(ctx.state.current);
+      } catch (x) { fail(err, x); }
     };
-    root.replaceChildren(h('h1', title), lead ? h('p.lead', lead) : null,
+    root.replaceChildren(h('h1', title), ...(lead ? [h('p.lead', lead)] : []),
       btn(addLabel, () => show(editScreen, {}), 'btn-primary'),
+      err,
       h('ul.edit-list', items.map((it) => {
         const isActive = it.active !== false && it.active !== 0;
         const i = active.indexOf(it);
+        let order = null;
+        if (isActive) {
+          const pos = h('input.pos', { type: 'number', inputMode: 'numeric', min: 1, max: active.length, value: String(i + 1), 'aria-label': `Position of ${it.name || it.title}` });
+          const go = () => { const n = Math.round(Number(pos.value)); if (Number.isFinite(n) && n >= 1) moveTo(i, n - 1); else pos.value = String(i + 1); };
+          pos.addEventListener('change', go);
+          pos.addEventListener('keydown', (e) => { if (e.key === 'Enter') pos.blur(); });
+          pos.addEventListener('focus', () => pos.select());
+          order = h('label.order', h('span.ctl-label', 'Order'), pos);
+        }
         return h(`li.edit-row${isActive ? '' : '.inactive'}`,
           h('button.edit-open', { type: 'button', onclick: () => show(editScreen, { item: it }) },
             h('strong', it.name || it.title), h('span.muted', describe(it)), isActive ? null : h('span.tag', hideLabel)),
-          isActive ? h('span.order',
-            h('button.btn.btn-quiet', { type: 'button', 'aria-label': 'Move up', disabled: i === 0, onclick: () => move(i, -1) }, '▲'),
-            h('button.btn.btn-quiet', { type: 'button', 'aria-label': 'Move down', disabled: i === active.length - 1, onclick: () => move(i, 1) }, '▼')) : null);
+          isActive && extra ? extra(it) : null,
+          order);
       })),
-      items.length ? null : h('p.muted', 'Nothing here yet.'),
+      ...(items.length ? [] : [h('p.muted', 'Nothing here yet.')]),
       toCare());
     return root;
+  }
+
+  // How many are on hand, with − and + (or type the number). Saves a moment after the last tap,
+  // as one hand count, so a few taps make one entry in the change history.
+  function inventory(m, { big = false } = {}) {
+    const s = m.supply;
+    let value = s.count == null ? null : Math.round(s.count * 4) / 4;
+    const box = h('input.inv-num', { type: 'number', inputMode: 'decimal', min: 0, step: 'any', value: value == null ? '' : String(value), placeholder: '?', 'aria-label': `${m.name} on hand` });
+    const status = h('span.inv-status.muted', s.count == null ? 'Not counted yet' : s.unit);
+    let timer = null;
+    const save = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const n = Number(box.value);
+        if (box.value === '' || !Number.isFinite(n) || n < 0) return;
+        status.textContent = 'Saving…';
+        try {
+          await api(`/api/meds/${m.id}/supply`, { method: 'POST', body: { kind: 'set', amount: n } });
+          status.textContent = `${s.unit} · saved`;
+        } catch (x) { status.textContent = x.message; }
+      }, 1200);
+    };
+    const step = (d) => h('button.btn.btn-secondary.inv-step', { type: 'button', 'aria-label': d > 0 ? 'One more' : 'One less', onclick: () => {
+      const n = Math.max(0, (Number(box.value) || 0) + d);
+      box.value = String(n);
+      save();
+    } }, d > 0 ? '▲' : '▼');
+    box.addEventListener('input', save);
+    return h(`div.inv${big ? '.inv-big' : ''}`, big ? null : h('span.ctl-label', 'On hand'), step(-1), box, step(1), status);
   }
 
   // ---------------- medicines ----------------
   const careMeds = () => listScreen({
     title: 'Medicines', lead: 'Mom sees these, in this order, under "Take my meds".',
     path: '/api/meds', editScreen: 'care-med', addLabel: 'Add a medicine', hideLabel: 'Stopped',
-    describe: (m) => [m.dose, m.schedule, m.supply && !m.shares_with ? supplyText(m.supply) : null].filter(Boolean).join(' · ')
+    describe: (m) => [m.dose, m.schedule, m.shares_with ? 'shares a bottle' : null, m.supply?.low && !m.shares_with ? 'running low' : null].filter(Boolean).join(' · ')
       + (m.lastTaken ? ` · last taken ${fmtWhen(m.lastTaken)}` : ''),
+    // On hand, right in the list. Not for a medicine that shares another's bottle, or one that isn't counted.
+    extra: (m) => (m.supply && !m.shares_with ? inventory(m) : null),
   });
 
   async function careMed({ item: m, draft }) {
@@ -300,7 +345,6 @@ export function careScreens(ctx) {
     const s = m.supply;
     const err = errBox();
     const refill = field('New bottle: how many in it', '', { id: 'sup-add', type: 'number', max: 8 });
-    const recount = field('Counted by hand: how many left', '', { id: 'sup-set', type: 'number', max: 8 });
     const send = (kind, input) => async () => {
       try {
         await api(`/api/meds/${m.id}/supply`, { method: 'POST', body: { kind, amount: input.value } });
@@ -308,15 +352,16 @@ export function careScreens(ctx) {
       } catch (x) { fail(err, x); }
     };
     return h(`div.card.panel.supply${s.low ? '.supply-low' : ''}`, { dataset: { ac: s.low ? 'ac-gold' : 'ac-green' } },
-      h('p.supply-count', s.count == null ? 'Not counted yet' : `${s.count} ${s.unit} left`),
+      h('h3', 'On hand'),
+      inventory(m, { big: true }),
       h('p.muted', [
         s.daysLeft != null ? `About ${s.daysLeft} day${s.daysLeft === 1 ? '' : 's'} left.` : null,
         `Warns at ${s.warnAt}.`,
         s.countedAt ? `Last counted ${fmtWhen(s.countedAt)}.` : null,
       ].filter(Boolean).join(' ')),
+      h('p.muted.small', 'Tap ▲ or ▼, or type the number you counted. It saves by itself.'),
       h('div.supply-actions',
-        h('div', refill.el, btn('Add a refill', send('add', refill.input))),
-        h('div', recount.el, btn(s.count == null ? 'Save the count' : 'Correct the count', send('set', recount.input)))),
+        h('div', refill.el, btn('Add a refill', send('add', refill.input)))),
       err,
       h('p.muted.small', 'Refills and counts are kept in the change history and can be undone there.'));
   }

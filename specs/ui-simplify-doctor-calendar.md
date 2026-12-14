@@ -54,3 +54,8 @@ Requested by Tony, 12-13. Readings chosen where the ask was open are marked *(re
   - Add a medicine: Name (stopped medicines, to start one again), Dose, What it is for (in use plus common), When to take it, Prescribed by (her doctors from Phone numbers plus prescribers in use), Counted in.
   - To-do (new item), insurance and record upload labels, medical history entries (new), phone number notes.
 - Add a medicine no longer asks "At most this many times a day" or "At least this many hours apart", or shows the "If Mom picks it sooner…" note. Plans already saved (alprazolam's 6 hours) stay in force; the form simply doesn't send them, and the server keeps fields it isn't sent.
+
+## Round 4 (Tony, 12-13)
+- **Medicines list**: each medicine has an **Order** box (type 1 to put it first, like Jira's admin lists) and an **On hand** count with ▼ and ▲ (or type the number). The count saves by itself a moment after the last tap, as one hand count (kept in the change history, undoable there). Medicines that share a bottle, or aren't counted, show no count. Lifelines and phone numbers get the same Order box.
+- **Edit medicine**: the same On hand control replaces "Counted by hand"; "Add a refill" stays.
+- **Her name**: the home banner reads "Good morning, Andrea" (evening, afternoon; "Hello, Andrea" before 5 AM). Elsewhere only where it reads naturally: the check-in thank-you and the Doctor's mode heading. The name is a caregiver setting (Settings and history > Welcome message), defaulting to Andrea.

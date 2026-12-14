@@ -437,3 +437,19 @@ button.link { font: inherit; color: inherit; background: none; border: 0; paddin
 .picks .small { width: 100%; }
 .pick { font: inherit; font-size: .85rem; color: var(--ink); background: var(--card); border: 2px solid var(--line); border-radius: 999px; padding: .35rem .9rem; min-height: 2.6rem; cursor: pointer; }
 .pick[aria-pressed="true"] { background: var(--ac-slate); border-color: var(--ac-slate); color: var(--lift); }
+
+/* Caregiver lists: position box (Jira style) and on-hand count */
+.edit-row { flex-wrap: wrap; padding: .2rem 0; }
+.edit-row .edit-open { min-width: 12rem; }
+.order { display: flex; gap: .2rem; align-items: center; }
+input.pos { font: inherit; width: 3.4rem; text-align: center; padding: .35rem .2rem; border: 2px solid var(--line); border-radius: 10px; background: var(--lift); color: var(--ink); }
+.inv { display: flex; align-items: center; gap: .3rem; }
+.inv-step { min-width: 2.8rem; min-height: 2.8rem; padding: 0; font-size: .9rem; }
+input.inv-num { font: inherit; font-weight: 700; width: 4.6rem; text-align: center; padding: .35rem .2rem; border: 2px solid var(--line); border-radius: 10px; background: var(--lift); color: var(--ink); }
+.inv-status { font-size: .75rem; min-width: 4.5rem; }
+.inv-big .inv-step { min-width: 3.6rem; min-height: 3.4rem; font-size: 1.1rem; }
+.inv-big input.inv-num { width: 6rem; font-size: 1.4rem; }
+input.inv-num::-webkit-inner-spin-button, input.pos::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+input.inv-num, input.pos { -moz-appearance: textfield; }
+.ctl-label { font-size: .7rem; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; margin: 0 .3rem 0 0; }
+label.order { display: flex; align-items: center; margin: 0 0 0 1rem; font-weight: 400; }

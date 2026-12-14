@@ -64,7 +64,7 @@ function slot(root, name) {
 
 // Screens are functions that return a node (or a promise of one). The newest call always wins,
 // so a slow load can never pop up over a screen she has already moved to.
-const ctx = { state, show: (...a) => show(...a), leaveCaregiverHome: async () => { await leaveCaregiver(); show('home'); } };
+const ctx = { state, momName: () => homeData.name || '', show: (...a) => show(...a), leaveCaregiverHome: async () => { await leaveCaregiver(); show('home'); } };
 const SCREENS = {
   ...momScreens(ctx),
   ...careScreens(ctx),
@@ -138,7 +138,7 @@ let homeData = { greeting: '' };
 
 function renderHome() {
   const frag = clone('t-home');
-  slot(frag, 'hello').textContent = timeOfDay();
+  slot(frag, 'hello').textContent = homeData.name ? `${timeOfDay()}, ${homeData.name}` : timeOfDay();
   slot(frag, 'greeting').textContent = homeData.greeting;
   if (homeData.todosShared > 0) {
     frag.querySelector('.home-extra').append(h('button.btn.btn-secondary', { type: 'button', dataset: { go: 'mytodos' } }, 'My to-do list'));
@@ -200,6 +200,7 @@ function renderCaregiver() {
   slot(frag, 'who').textContent = `Signed in: ${state.me.name}`;
   slot(frag, 'version').textContent = `Version ${state.loadedBuild}`;
   frag.querySelector('#greeting-input').value = homeData.greeting || '';
+  frag.querySelector('#name-input').value = homeData.name || '';
   if (state.me.isAdmin) frag.querySelectorAll('.admin-only').forEach((el) => el.classList.remove('hidden'));
   if (state.me.kind === 'user') frag.querySelectorAll('.user-only').forEach((el) => el.classList.remove('hidden'));
 
@@ -219,6 +220,11 @@ function renderCaregiver() {
         await api('/api/settings/greeting', { method: 'PUT', body: { value } });
         await loadHome();
         note('greeting-msg', 'Saved. Mom will see it the next time the tablet wakes.');
+        loadHistory(root);
+      } else if (action === 'save-name') {
+        await api('/api/settings/mom-name', { method: 'PUT', body: { value: root.querySelector('#name-input').value } });
+        await loadHome();
+        note('greeting-msg', 'Saved.');
         loadHistory(root);
       } else if (action === 'pair-code') {
         const name = root.querySelector('#device-name').value;

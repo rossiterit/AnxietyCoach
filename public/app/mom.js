@@ -470,7 +470,7 @@ export function momScreens(ctx) {
         h('button.choice.offer', { type: 'button', dataset: { ac: 'help' }, onclick: () => show('help') }, h('span.choice-title', 'Panic'), h('span.choice-sub', 'Who to call, and when')),
       ];
     return page(
-      h('h1', 'Thank you for checking in.'),
+      h('h1', ctx.momName?.() ? `Thank you for checking in, ${ctx.momName()}.` : 'Thank you for checking in.'),
       h('p.lead', high
         ? "That sounds really hard. You don't have to handle it alone. If you'd like, here are some things that could help."
         : 'Feelings come and go. If you like, you could try one of these.'),

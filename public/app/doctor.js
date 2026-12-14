@@ -143,7 +143,7 @@ export function doctorScreens(ctx) {
     const quick = (n, label) => h('button.btn.btn-secondary.small', { type: 'button', onclick: () => show('doctor', { from: addDays(today, -(n - 1)), to: today }) }, label);
 
     root.replaceChildren(
-      h('div.title-row.dr-head', h('h1', "Doctor's mode"),
+      h('div.title-row.dr-head', h('h1', "Doctor's mode", ctx.momName?.() ? h('span.dr-sub', ` · ${ctx.momName()}`) : null),
         h('div.dr-range', h('span', 'From'), fromIn, h('span', 'to'), toIn, quick(7, '7 days'), quick(30, '30 days'))),
       h('div.dr-grid',
         h('div.card.panel.dr-meds', { dataset: { ac: 'ac-green' } },

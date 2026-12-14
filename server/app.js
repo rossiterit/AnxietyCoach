@@ -21,6 +21,7 @@ export const DEFAULTS = {
   greeting: 'Take your time. Everything here is for you.',
   idle_reset_minutes: '10',
   home_timezone: 'America/New_York',
+  mom_name: 'Andrea', // used in the home greeting and a few warm spots; caregivers can change it
 };
 
 const TYPES = {
@@ -234,6 +235,7 @@ export function createApp({ db, config }) {
   route('GET', '/api/home', 'any', (req, res) => {
     sendJson(res, 200, {
       greeting: getSetting(db, 'greeting', DEFAULTS.greeting),
+      name: getSetting(db, 'mom_name', DEFAULTS.mom_name),
       idleResetMinutes: Number(getSetting(db, 'idle_reset_minutes', DEFAULTS.idle_reset_minutes)),
       timeZone: getSetting(db, 'home_timezone', DEFAULTS.home_timezone),
       // Mom's "My to-do list" button shows only once something is shared with her.
@@ -280,6 +282,14 @@ export function createApp({ db, config }) {
     const text = String(value).trim();
     if (!text || text.length > 200) throw new HttpError(400, 'Keep the greeting between 1 and 200 characters.');
     setSetting(db, actor, 'greeting', text);
+    sendJson(res, 200, { ok: true });
+  });
+
+  route('PUT', '/api/settings/mom-name', 'edit', async (req, res, actor) => {
+    const { value = '' } = await readJson(req);
+    const text = String(value).trim();
+    if (text.length > 40) throw new HttpError(400, 'Keep the name under 40 characters.');
+    setSetting(db, actor, 'mom_name', text);
     sendJson(res, 200, { ok: true });
   });
 
