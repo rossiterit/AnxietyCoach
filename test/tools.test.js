@@ -12,6 +12,7 @@ import { hashSecret, newTotpSecret, totpCode } from '../server/security.js';
 let server, base, db;
 const totp = newTotpSecret();
 const alerts = [];
+const sentMail = [];
 
 before(async () => {
   db = openMemoryDb();
@@ -22,6 +23,7 @@ before(async () => {
   const config = {
     buildId: 'test1', cookieSecure: false, origin: '', userSessionDays: 90, caregiverPinMinutes: 15,
     notify: (msg) => alerts.push(msg),
+    mailer: { ready: true, send: async (m) => { if (m.to.includes('fail@example.com')) throw new Error('boom'); sentMail.push(m); } },
     filesDir: fs.mkdtempSync(path.join(os.tmpdir(), 'ac-files-')),
   };
   server = http.createServer(createApp({ db, config }));
@@ -558,4 +560,36 @@ test('supply: a hand count on an uncounted medicine starts counting it; a refill
   const m = (await dad('/api/meds')).json.items.find((x) => x.id === id);
   assert.equal(m.track_supply, 1);
   assert.equal(m.supply.count, 42);
+});
+
+test('log: caregivers pick a date range; the log can be emailed from a signed-in phone, not the tablet', async () => {
+  const r = await dad('/api/log/meds', { method: 'POST', body: { batchId: id('b'), medIds: [(await dad('/api/meds')).json.items[0].id] } });
+  assert.equal(r.status, 200);
+  const since = new Date(Date.now() - 3_600_000).toISOString();
+  const until = new Date(Date.now() + 3_600_000).toISOString();
+  const inRange = await dad(`/api/log?since=${since}&until=${until}`);
+  assert.ok(inRange.json.items.some((e) => e.id === r.json.items[0].id));
+  const past = await dad(`/api/log?since=${new Date(Date.now() - 9 * 86_400_000).toISOString()}&until=${new Date(Date.now() - 8 * 86_400_000).toISOString()}`);
+  assert.ok(!past.json.items.some((e) => Date.parse(e.at) > Date.now() - 8 * 86_400_000));
+  assert.equal((await dad(`/api/log?since=${until}&until=${since}`)).status, 400);
+
+  assert.equal((await dad('/api/log/email')).json.to, 'drossiter333@gmail.com');
+  assert.equal((await tablet('/api/log/email')).status, 403);
+  const body = { to: 'drossiter333@gmail.com, Second@Example.com', csv: '"Date"\r\n', filename: 'Log 2026-12-01 to 2026-12-14.csv', range: 'Dec 1 to Dec 14' };
+  assert.equal((await tablet('/api/log/email', { method: 'POST', body })).status, 403);
+  assert.equal((await dad('/api/log/email', { method: 'POST', body: { ...body, to: 'not-an-address' } })).status, 400);
+  assert.equal((await dad('/api/log/email', { method: 'POST', body: { ...body, to: 'a@b.co,c@d.co,e@f.co,g@h.co,i@j.co,k@l.co' } })).status, 400);
+  const sent = await dad('/api/log/email', { method: 'POST', body });
+  assert.equal(sent.status, 200);
+  const m = sentMail.at(-1);
+  assert.deepEqual(m.to, ['drossiter333@gmail.com', 'second@example.com']);
+  assert.equal(m.attachments[0].filename, 'Log 2026-12-01 to 2026-12-14.csv');
+  assert.match(m.subject, /Dec 1 to Dec 14/);
+  // The addresses used become the new default.
+  assert.equal((await dad('/api/log/email')).json.to, 'drossiter333@gmail.com, second@example.com');
+  // A bad filename is replaced; a failed send says so and doesn't change the default.
+  await dad('/api/log/email', { method: 'POST', body: { ...body, filename: '../../etc/passwd' } });
+  assert.equal(sentMail.at(-1).attachments[0].filename, 'log.csv');
+  assert.equal((await dad('/api/log/email', { method: 'POST', body: { ...body, to: 'fail@example.com' } })).status, 502);
+  assert.equal((await dad('/api/log/email')).json.to, 'drossiter333@gmail.com, second@example.com');
 });

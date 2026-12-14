@@ -147,3 +147,24 @@ It pulls `main`, runs the tests, restarts, checks health, and rolls back on fail
 ## 10. Pair the tablet
 
 See `deploy/TABLET.md`.
+
+## 11. Email for "Email the log" (optional)
+
+DigitalOcean blocks outgoing mail (SMTP) from droplets, so the app sends through Resend's web API instead. The free plan (100 emails a day) is plenty. Until this is done, the Log page shows **Download** only.
+
+1. Sign up at https://resend.com.
+2. **Domains > Add domain**: enter `care.gotkapp.com`. Resend shows three or four DNS records (an MX and a TXT for `send.care`, and a TXT for `resend._domainkey.care`). Add each one in Squarespace under **Domains > gotkapp.com > DNS**, then press **Verify** in Resend. It can take a few minutes up to an hour.
+3. **API Keys > Create API key**: permission **Sending access**, domain `care.gotkapp.com`. Copy the key. Don't paste it in chat.
+4. On the droplet:
+
+```bash
+cat > /etc/anxietycoach/mail.env <<'EOF2'
+RESEND_API_KEY=re_...
+MAIL_FROM=Care app <log@care.gotkapp.com>
+EOF2
+chmod 600 /etc/anxietycoach/mail.env
+cp /opt/anxietycoach/deploy/anxietycoach.service /etc/systemd/system/
+systemctl daemon-reload && systemctl restart anxietycoach
+```
+
+Then open Caregiver > See the full log > **Download or email these days**. An **Email it** button appears next to the addresses.
