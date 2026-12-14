@@ -14,20 +14,22 @@
   <script type="module" src="/app/app.js"></script>
 </head>
 <body>
-  <!-- Get help sits apart from everything else and is on every screen. -->
-  <button id="get-help" class="get-help" type="button">Get help</button>
-  <button id="med-guide" class="med-guide" type="button" aria-label="What are my medicines for?">?</button>
-
-  <div id="view-banner" class="view-banner hidden">
-    <span>You're seeing Mom's screens.</span>
-    <button id="view-banner-back" class="btn btn-secondary" type="button">Back to caregiver</button>
-  </div>
+  <!-- The top bar is on every screen: Home on the left, Panic on the right, apart from everything else. -->
+  <header class="topbar">
+    <button id="home-btn" class="home-btn" type="button" aria-label="Home">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11.2 12 3.5l9 7.7M5.5 9.3V20h4.8v-5.6h3.4V20h4.8V9.3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Home</span>
+    </button>
+    <div id="view-banner" class="view-banner hidden">
+      <span>You're seeing Mom's screens.</span>
+      <button id="view-banner-back" class="btn btn-secondary small" type="button">Back to caregiver</button>
+    </div>
+    <span class="topbar-gap"></span>
+    <button id="caregiver" class="btn btn-quiet caregiver-btn" type="button">Caregiver</button>
+    <button id="get-help" class="get-help" type="button">Panic</button>
+  </header>
 
   <main id="screen" aria-live="polite"></main>
-
-  <footer class="foot">
-    <button id="caregiver" class="btn btn-quiet" type="button">Caregiver</button>
-  </footer>
 
   <!-- Screens. app.js clones these; nothing here holds personal data. -->
   <template id="t-home">
@@ -40,10 +42,10 @@
     <section class="wrap choices">
       <button class="choice" data-ac="ac-green" data-go="meds">
         <span class="choice-title">Take my meds</span>
-        <span class="choice-sub">See your medicines and note what you take</span>
+        <span class="choice-sub">Today's pills. Tap each one as you take it</span>
       </button>
       <button class="choice" data-ac="ac-slate" data-go="feeling">
-        <span class="choice-title">How I'm feeling</span>
+        <span class="choice-title">Check In</span>
         <span class="choice-sub">A quick check-in, only if you'd like</span>
       </button>
       <button class="choice" data-ac="ac-gold" data-go="question">
@@ -57,6 +59,7 @@
     </section>
     <div class="wrap home-extra">
       <button class="btn btn-secondary" data-go="mylog">My log</button>
+      <button class="btn btn-secondary" data-go="doctor">Doctor's mode</button>
     </div>
   </template>
 
@@ -116,6 +119,18 @@
           <button class="btn btn-secondary" data-action="redflag" data-on="0">Off</button>
         </div>
         <div class="note hidden" data-slot="settings-msg" role="status"></div>
+      </div>
+
+      <div class="card panel admin-only hidden" data-ac="ac-slate">
+        <h2>Calendar for My medical plan</h2>
+        <p data-slot="cal-state">Not connected.</p>
+        <label for="cal-input">Private address in iCal format, from Google Calendar settings</label>
+        <input id="cal-input" type="password" autocomplete="off" placeholder="https://calendar.google.com/calendar/ical/…/basic.ics">
+        <div class="row">
+          <button class="btn btn-secondary" data-action="save-cal">Save and test</button>
+          <button class="btn btn-quiet" data-action="clear-cal">Disconnect</button>
+        </div>
+        <div class="note hidden" data-slot="cal-msg" role="status"></div>
       </div>
 
       <div class="card panel" data-ac="ac-green">

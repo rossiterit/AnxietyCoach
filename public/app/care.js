@@ -1,7 +1,7 @@
 // Caregiver screens: Dad's phone home, and editing for meds, lifelines, phone numbers, check-in
 // choices, and log corrections. Large, forgiving forms: one item per screen, a clear Save and Cancel.
 import { api, fmtTime, fmtDay, fmtWhen, toWall, fromWall, dayKey, hoursText, h } from './lib.js';
-import { describeEntry, gad7Range, GAD7_ITEMS, GAD7_CHOICES, SLEEP_LABELS, SLOT_LABELS } from './mom.js';
+import { describeEntry, gad7Range, GAD7_ITEMS, GAD7_CHOICES, SLOT_LABELS, sleepPart } from './mom.js';
 
 export function careScreens(ctx) {
   const { show, state } = ctx;
@@ -28,10 +28,14 @@ export function careScreens(ctx) {
     const today = h('ul.log-list', h('li.muted', 'Loading…'));
     const low = h('div.card.panel.hidden', { dataset: { ac: 'ac-gold' } });
     const root = page(
-      h('div.tag', `Signed in: ${state.me.name}`),
-      h('h1', state.me.kind === 'user' ? `Hello, ${state.me.name.split(' ')[0]}` : 'Caregiver'),
+      h('div.care-head',
+        h('div', h('div.tag', `Signed in: ${state.me.name}`),
+          h('h1', state.me.kind === 'user' ? `Hello, ${state.me.name.split(' ')[0]}` : 'Caregiver')),
+        h('div.row.wrap-row',
+          btn("See Mom's screens", () => { state.viewAsMom = true; show('home'); }),
+          state.me.kind === 'device' ? btn('Done', ctx.leaveCaregiverHome, 'btn-primary') : null)),
       low,
-      h('div.card.panel', { dataset: { ac: 'ac-green' } },
+      h('div.carehome-grid', h('div.card.panel.today-panel', { dataset: { ac: 'ac-green' } },
         h('h2', "Today's log"), today,
         btn('See the full log', () => show('care-log'))),
       h('div.care-menu',
@@ -40,13 +44,10 @@ export function careScreens(ctx) {
         menu('Anxiety scale and sleep', 'Her weekly GAD-7 scores and nightly sleep', 'care-scale', 'ac-slate'),
         menu('Medicines', 'Add, change, or stop a medicine', 'care-meds', 'ac-green'),
         menu('Lifelines', 'Breathing, Balance steps, and others', 'care-lifelines', 'ac-plum'),
-        menu('Phone numbers', 'Her doctor, pharmacy, family (for Get help)', 'care-contacts', 'help'),
+        menu('Phone numbers', 'Her doctor, pharmacy, family (for Panic)', 'care-contacts', 'help'),
         menu('Check-in choices', 'The answers she can tap', 'care-choices', 'ac-slate'),
         menu("Mom's notes and questions", 'Her questions for the doctor', 'notes', 'ac-gold'),
-        menu('Settings and history', 'Welcome message, change history', 'caregiver', 'ac-clay')),
-      h('div.row.wrap-row',
-        btn("See Mom's screens", () => { state.viewAsMom = true; show('home'); }),
-        state.me.kind === 'device' ? btn('Done', ctx.leaveCaregiverHome, 'btn-primary') : null),
+        menu('Settings and history', 'Welcome message, calendar, change history', 'caregiver', 'ac-clay'))),
     );
     try {
       const { items } = await api('/api/log?days=2');
@@ -410,7 +411,7 @@ export function careScreens(ctx) {
     const { items } = await api('/api/log?days=120');
     const checkins = items.filter((e) => e.type === 'checkin');
     const scored = checkins.filter((e) => e.details.gad7?.score != null);
-    const slept = checkins.filter((e) => e.details.sleep && SLEEP_LABELS[e.details.sleep]).slice(0, 14);
+    const slept = checkins.filter((e) => sleepPart(e.details)).slice(0, 14);
     root.replaceChildren(
       h('h1', 'Anxiety scale and sleep'),
       h('div.card.panel', { dataset: { ac: 'ac-slate' } },
@@ -426,8 +427,8 @@ export function careScreens(ctx) {
       h('div.card.panel', { dataset: { ac: 'ac-plum' } },
         h('h2', 'Sleep'),
         slept.length
-          ? h('ul.log-list', slept.map((e) => h('li.log-item', h('span.log-time', fmtDay(e.at)), h('span.log-what', SLEEP_LABELS[e.details.sleep]))))
-          : h('p', 'No sleep answers yet. She is asked on her first check-in of the day.')),
+          ? h('ul.log-list', slept.map((e) => h('li.log-item', h('span.log-time', fmtDay(e.at)), h('span.log-what', sleepPart(e.details)))))
+          : h('p', 'No sleep answers yet. She enters hours slept on her first check-in of the day.')),
       toCare());
     return root;
   }
@@ -453,7 +454,7 @@ export function careScreens(ctx) {
 
   async function recLog({ days = 30, type = '' } = {}) {
     const { items } = await api(`/api/log?days=${days}&removed=1`);
-    const shown = items.filter((e) => !type || e.type === type || (type === 'scale' && e.type === 'checkin' && (e.details.gad7 || e.details.sleep)));
+    const shown = items.filter((e) => !type || e.type === type || (type === 'scale' && e.type === 'checkin' && (e.details.gad7 || e.details.sleep || e.details.sleepHours != null)));
     const range = select('How far back', String(days), [['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['366', 'A year']], 'rl-days');
     const kind = select('Show', type, [['', 'Everything'], ['med', 'Medicines'], ['checkin', 'Check-ins'], ['scale', 'Anxiety scale and sleep'], ['lifeline', 'Lifelines']], 'rl-type');
     const reload = () => show('rec-log', { days: Number(range.input.value), type: kind.input.value });
@@ -633,7 +634,7 @@ export function careScreens(ctx) {
   // ---------------- phone numbers ----------------
   const ROLES = [['doctor', 'Her doctor'], ['pharmacy', 'Pharmacy'], ['family', 'Family'], ['other', 'Other']];
   const careContacts = () => listScreen({
-    title: 'Phone numbers', lead: 'Shown on the Get help screen. Her doctor\'s number also shows on the "call your doctor" steps.',
+    title: 'Phone numbers', lead: 'Shown on the Panic screen. Her doctor\'s number also shows on the "call your doctor" steps.',
     path: '/api/contacts', editScreen: 'care-contact', addLabel: 'Add a number', hideLabel: '',
     describe: (c) => `${ROLES.find(([v]) => v === c.role)?.[1] || ''} · ${c.phone}`,
   });
@@ -675,7 +676,7 @@ export function careScreens(ctx) {
       body.el, triggers.el, tried.el,
       h('div.card.panel', { dataset: { ac: 'help' } },
         h('h2', 'Red flags (always shown)'),
-        h('p', 'These open the matching Get help step right away' + (c.redflagAlerts ? ', and send Tony a Telegram message.' : '.')),
+        h('p', 'These open the matching Panic step right away' + (c.redflagAlerts ? ', and send Tony a Telegram message.' : '.')),
         h('ul', c.redFlags.map((f) => h('li', `${f.label} → ${f.help}`)))),
       err,
       h('div.row.wrap-row',
