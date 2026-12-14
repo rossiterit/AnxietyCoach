@@ -545,3 +545,17 @@ test('the medicine form no longer sends the how-often plan; a saved plan stays a
   const after = (await dad('/api/meds')).json.items.find((m) => m.id === id);
   assert.deepEqual(after.limits, { maxPerDay: 2, minHours: 6 });
 });
+
+test('supply: a hand count on an uncounted medicine starts counting it; a refill alone does not', async () => {
+  const r = await dad('/api/meds', { method: 'POST', body: { name: 'Uncounted', dose: '5 mg' } });
+  const id = r.json.item.id;
+  assert.equal((await dad('/api/meds')).json.items.find((m) => m.id === id).supply, null);
+  assert.equal((await dad(`/api/meds/${id}/supply`, { method: 'POST', body: { kind: 'add', amount: 30 } })).status, 400);
+  assert.equal((await tablet(`/api/meds/${id}/supply`, { method: 'POST', body: { kind: 'set', amount: 30 } })).status, 403);
+  const s = await dad(`/api/meds/${id}/supply`, { method: 'POST', body: { kind: 'set', amount: 42 } });
+  assert.equal(s.status, 200);
+  assert.equal(s.json.supply.count, 42);
+  const m = (await dad('/api/meds')).json.items.find((x) => x.id === id);
+  assert.equal(m.track_supply, 1);
+  assert.equal(m.supply.count, 42);
+});
