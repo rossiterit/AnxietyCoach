@@ -34,6 +34,7 @@ body { padding-bottom: .6rem; }
 }
 .crown h1 { font-size: 2rem; }
 .crown .greeting { font-family: var(--serif); font-style: italic; font-size: 1.25rem; color: #eadcc4; margin-top: .4rem; }
+.crown .quote-by { font-size: .85rem; color: #cdbfa6; margin-top: .15rem; letter-spacing: .02em; }
 
 /* Four big everyday choices */
 .choices {

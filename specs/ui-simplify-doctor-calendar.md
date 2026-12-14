@@ -59,3 +59,8 @@ Requested by Tony, 12-13. Readings chosen where the ask was open are marked *(re
 - **Medicines list**: each medicine has an **Order** box (type 1 to put it first, like Jira's admin lists) and an **On hand** count with ▼ and ▲ (or type the number). The count saves by itself a moment after the last tap, as one hand count (kept in the change history, undoable there). Medicines that share a bottle, or aren't counted, show no count. Lifelines and phone numbers get the same Order box.
 - **Edit medicine**: the same On hand control replaces "Counted by hand"; "Add a refill" stays.
 - **Her name**: the home banner reads "Good morning, Andrea" (evening, afternoon; "Hello, Andrea" before 5 AM). Elsewhere only where it reads naturally: the check-in thank-you and the Doctor's mode heading. The name is a caregiver setting (Settings and history > Welcome message), defaulting to Andrea.
+
+## Round 5 (Tony, 12-14): rotating quotes under the greeting
+- Under "Good evening, Andrea", Mom sees a short calming quote with who said it ("— Emily Dickinson, poet"). It changes each time she comes back to the home screen, in a shuffled order that doesn't repeat until all have shown (kept on the tablet).
+- 13 quotes in public/app/quotes.js, about peace, calm, breath and patience. Only accurately attributed lines; doubtful internet attributions (many "Rumi" / "Lao Tzu" lines) are left out.
+- The caregiver Welcome message is now optional: if the family writes one, it joins the rotation (no attribution line). The built-in default message is not shown.

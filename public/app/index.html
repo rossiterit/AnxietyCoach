@@ -37,6 +37,7 @@
       <div class="wrap">
         <h1 data-slot="hello">Hello</h1>
         <p class="greeting" data-slot="greeting"></p>
+        <p class="quote-by hidden" data-slot="quote-by"></p>
       </div>
     </header>
     <section class="wrap choices">
@@ -92,8 +93,8 @@
         <label for="name-input">Her name, for "Good morning, …"</label>
         <input id="name-input" maxlength="40">
         <button class="btn btn-secondary" data-action="save-name">Save name</button>
-        <p>Shown under the greeting on Mom's home screen.</p>
-        <label for="greeting-input">Message</label>
+        <p>Under the greeting, Mom sees a short calming quote that changes each time she comes back to the home screen. A message you write here joins the rotation.</p>
+        <label for="greeting-input">Your own message (optional)</label>
         <textarea id="greeting-input" rows="2" maxlength="200"></textarea>
         <button class="btn btn-primary" data-action="save-greeting">Save</button>
         <div class="note hidden" data-slot="greeting-msg" role="status"></div>

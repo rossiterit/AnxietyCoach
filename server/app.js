@@ -233,8 +233,11 @@ export function createApp({ db, config }) {
   route('GET', '/api/version', 'any', (req, res) => sendJson(res, 200, { build: config.buildId }));
 
   route('GET', '/api/home', 'any', (req, res) => {
+    const greeting = getSetting(db, 'greeting', DEFAULTS.greeting);
     sendJson(res, 200, {
-      greeting: getSetting(db, 'greeting', DEFAULTS.greeting),
+      greeting,
+      // A family-written message joins the rotating quotes; the built-in default does not.
+      greetingCustom: greeting !== DEFAULTS.greeting,
       name: getSetting(db, 'mom_name', DEFAULTS.mom_name),
       idleResetMinutes: Number(getSetting(db, 'idle_reset_minutes', DEFAULTS.idle_reset_minutes)),
       timeZone: getSetting(db, 'home_timezone', DEFAULTS.home_timezone),

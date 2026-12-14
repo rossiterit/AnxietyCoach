@@ -4,6 +4,7 @@
 import { flushQueue, setTimeZone, h } from './lib.js';
 import { momScreens } from './mom.js';
 import { careScreens } from './care.js';
+import { nextQuote } from './quotes.js';
 import { doctorScreens } from './doctor.js';
 
 const screenEl = document.getElementById('screen');
@@ -139,7 +140,11 @@ let homeData = { greeting: '' };
 function renderHome() {
   const frag = clone('t-home');
   slot(frag, 'hello').textContent = homeData.name ? `${timeOfDay()}, ${homeData.name}` : timeOfDay();
-  slot(frag, 'greeting').textContent = homeData.greeting;
+  const q = nextQuote(homeData.greetingCustom ? homeData.greeting : '');
+  slot(frag, 'greeting').textContent = q.text;
+  const by = slot(frag, 'quote-by');
+  by.textContent = q.by ? `— ${q.by}` : '';
+  by.classList.toggle('hidden', !q.by);
   if (homeData.todosShared > 0) {
     frag.querySelector('.home-extra').append(h('button.btn.btn-secondary', { type: 'button', dataset: { go: 'mytodos' } }, 'My to-do list'));
   }
