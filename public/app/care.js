@@ -11,12 +11,35 @@ export function careScreens(ctx) {
   const errBox = () => h('p.note.warn.hidden', { role: 'alert' });
   const fail = (box, err) => { box.textContent = err.message; box.classList.remove('hidden'); };
 
-  function field(label, value = '', { id, textarea = false, rows = 3, max = 200, type, placeholder } = {}) {
+  // picks: a short row of common answers under the box. One tap fills it in; typing still works.
+  function field(label, value = '', { id, textarea = false, rows = 3, max = 200, type, placeholder, picks } = {}) {
     const input = textarea
       ? h('textarea', { id, rows, maxLength: max, value, placeholder })
       : h('input', { id, value, maxLength: max, type: type || 'text', placeholder });
-    return { el: h('div.field', h('label', { htmlFor: id }, label), input), input };
+    const list = [...new Set((picks || []).map((x) => String(x ?? '').trim()).filter(Boolean))].slice(0, 8);
+    let row = null;
+    if (list.length) {
+      const buttons = list.map((v) => h('button.pick', { type: 'button', onclick: () => {
+        input.value = v;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        mark();
+      } }, v));
+      const mark = () => buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.textContent === input.value.trim())));
+      input.addEventListener('input', mark);
+      mark();
+      row = h('div.picks', h('span.muted.small', 'Tap one, or type your own:'), buttons);
+    }
+    return { el: h('div.field', h('label', { htmlFor: id }, label), row, input), input };
   }
+
+  // Common answers for the medicine form, plus whatever is already in use.
+  const COMMON = {
+    dose: ['1 tablet', '2 tablets', '5 mg', '10 mg', '0.25 mg', '0.5 mg'],
+    purpose: ['Anxiety', 'Sleep', 'Blood pressure', 'Stomach', 'Constipation', 'Vitamin or supplement'],
+    schedule: ['Morning', 'Evening', 'Bedtime', 'Morning and evening', 'As needed', 'With food'],
+    unit: ['tablets', 'capsules', 'softgels', 'packets', 'sprays'],
+  };
+  const mix = (used, common, n = 8) => [...new Set([...used.filter(Boolean), ...common])].slice(0, n);
 
   function select(label, value, options, id) {
     const s = h('select', { id }, options.map(([v, l]) => h('option', { value: v, selected: v === value }, l)));
@@ -135,41 +158,86 @@ export function careScreens(ctx) {
   }
 
   // ---------------- shared list editor (meds, lifelines, phone numbers) ----------------
-  async function listScreen({ title, lead, path, editScreen, addLabel, describe, hideLabel }) {
+  // Each row has a position box, like Jira's admin lists: type 1 to put it first.
+  async function listScreen({ title, lead, path, editScreen, addLabel, describe, hideLabel, extra }) {
     const root = page(h('h1', title), h('p.muted', 'Loading…'));
     const { items } = await api(`${path}${path === '/api/contacts' ? '' : '?all=1'}`);
     const active = items.filter((i) => i.active !== false && i.active !== 0);
-    const move = async (i, dir) => {
+    const err = errBox();
+    const moveTo = async (i, to) => {
       const ids = active.map((x) => x.id);
-      const j = i + dir;
-      if (j < 0 || j >= ids.length) return;
-      [ids[i], ids[j]] = [ids[j], ids[i]];
-      await api(`${path}/order`, { method: 'PUT', body: { ids } });
-      show(ctx.state.current);
+      const j = Math.max(0, Math.min(ids.length - 1, to));
+      if (j === i) return;
+      const [id] = ids.splice(i, 1);
+      ids.splice(j, 0, id);
+      try {
+        await api(`${path}/order`, { method: 'PUT', body: { ids } });
+        show(ctx.state.current);
+      } catch (x) { fail(err, x); }
     };
-    root.replaceChildren(h('h1', title), lead ? h('p.lead', lead) : null,
+    root.replaceChildren(h('h1', title), ...(lead ? [h('p.lead', lead)] : []),
       btn(addLabel, () => show(editScreen, {}), 'btn-primary'),
+      err,
       h('ul.edit-list', items.map((it) => {
         const isActive = it.active !== false && it.active !== 0;
         const i = active.indexOf(it);
+        let order = null;
+        if (isActive) {
+          const pos = h('input.pos', { type: 'number', inputMode: 'numeric', min: 1, max: active.length, value: String(i + 1), 'aria-label': `Position of ${it.name || it.title}` });
+          const go = () => { const n = Math.round(Number(pos.value)); if (Number.isFinite(n) && n >= 1) moveTo(i, n - 1); else pos.value = String(i + 1); };
+          pos.addEventListener('change', go);
+          pos.addEventListener('keydown', (e) => { if (e.key === 'Enter') pos.blur(); });
+          pos.addEventListener('focus', () => pos.select());
+          order = h('label.order', h('span.ctl-label', 'Order'), pos);
+        }
         return h(`li.edit-row${isActive ? '' : '.inactive'}`,
           h('button.edit-open', { type: 'button', onclick: () => show(editScreen, { item: it }) },
             h('strong', it.name || it.title), h('span.muted', describe(it)), isActive ? null : h('span.tag', hideLabel)),
-          isActive ? h('span.order',
-            h('button.btn.btn-quiet', { type: 'button', 'aria-label': 'Move up', disabled: i === 0, onclick: () => move(i, -1) }, '▲'),
-            h('button.btn.btn-quiet', { type: 'button', 'aria-label': 'Move down', disabled: i === active.length - 1, onclick: () => move(i, 1) }, '▼')) : null);
+          isActive && extra ? extra(it) : null,
+          order);
       })),
-      items.length ? null : h('p.muted', 'Nothing here yet.'),
+      ...(items.length ? [] : [h('p.muted', 'Nothing here yet.')]),
       toCare());
     return root;
+  }
+
+  // How many are on hand, with − and + (or type the number). Saves a moment after the last tap,
+  // as one hand count, so a few taps make one entry in the change history.
+  function inventory(m, { big = false } = {}) {
+    const s = m.supply;
+    let value = s.count == null ? null : Math.round(s.count * 4) / 4;
+    const box = h('input.inv-num', { type: 'number', inputMode: 'decimal', min: 0, step: 'any', value: value == null ? '' : String(value), placeholder: '?', 'aria-label': `${m.name} on hand` });
+    const status = h('span.inv-status.muted', s.count == null ? 'Not counted yet' : s.unit);
+    let timer = null;
+    const save = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const n = Number(box.value);
+        if (box.value === '' || !Number.isFinite(n) || n < 0) return;
+        status.textContent = 'Saving…';
+        try {
+          await api(`/api/meds/${m.id}/supply`, { method: 'POST', body: { kind: 'set', amount: n } });
+          status.textContent = `${s.unit} · saved`;
+        } catch (x) { status.textContent = x.message; }
+      }, 1200);
+    };
+    const step = (d) => h('button.btn.btn-secondary.inv-step', { type: 'button', 'aria-label': d > 0 ? 'One more' : 'One less', onclick: () => {
+      const n = Math.max(0, (Number(box.value) || 0) + d);
+      box.value = String(n);
+      save();
+    } }, d > 0 ? '▲' : '▼');
+    box.addEventListener('input', save);
+    return h(`div.inv${big ? '.inv-big' : ''}`, big ? null : h('span.ctl-label', 'On hand'), step(-1), box, step(1), status);
   }
 
   // ---------------- medicines ----------------
   const careMeds = () => listScreen({
     title: 'Medicines', lead: 'Mom sees these, in this order, under "Take my meds".',
     path: '/api/meds', editScreen: 'care-med', addLabel: 'Add a medicine', hideLabel: 'Stopped',
-    describe: (m) => [m.dose, m.schedule, m.supply && !m.shares_with ? supplyText(m.supply) : null].filter(Boolean).join(' · ')
+    describe: (m) => [m.dose, m.schedule, m.shares_with ? 'shares a bottle' : null, m.supply?.low && !m.shares_with ? 'running low' : null].filter(Boolean).join(' · ')
       + (m.lastTaken ? ` · last taken ${fmtWhen(m.lastTaken)}` : ''),
+    // On hand, right in the list. Not for a medicine that shares another's bottle, or one that isn't counted.
+    extra: (m) => (m.supply && !m.shares_with ? inventory(m) : null),
   });
 
   async function careMed({ item: m, draft }) {
@@ -179,12 +247,15 @@ export function careScreens(ctx) {
     const fresh = m ? all.find((x) => x.id === m.id) || m : null;
     const mains = all.filter((x) => !x.shares_with && x.id !== m?.id && x.active);
     const isMain = m && all.some((x) => x.shares_with === m.id);
+    const doctors = (await api('/api/contacts').catch(() => ({ items: [] }))).items.filter((c) => c.role === 'doctor').map((c) => c.name);
+    const used = (k) => all.map((x) => x[k]);
     const f = {
-      name: field('Name', val('name', 'name'), { id: 'med-name', max: 120 }),
-      dose: field('Dose', val('dose', 'dose'), { id: 'med-dose', max: 120, placeholder: 'For example, 50 mg, 1 tablet' }),
-      purpose: field('What it is for', val('purpose', 'purpose'), { id: 'med-purpose' }),
-      schedule: field('When to take it', val('schedule', 'schedule'), { id: 'med-schedule', placeholder: 'For example, Morning, with food' }),
-      prescriber: field('Prescribed by', val('prescriber', 'prescriber'), { id: 'med-prescriber', max: 120 }),
+      name: field('Name', val('name', 'name'), { id: 'med-name', max: 120,
+        picks: m ? [] : all.filter((x) => !x.active).map((x) => x.name) }),
+      dose: field('Dose', val('dose', 'dose'), { id: 'med-dose', max: 120, picks: COMMON.dose }),
+      purpose: field('What it is for', val('purpose', 'purpose'), { id: 'med-purpose', picks: mix(used('purpose'), COMMON.purpose, 6) }),
+      schedule: field('When to take it', val('schedule', 'schedule'), { id: 'med-schedule', picks: COMMON.schedule }),
+      prescriber: field('Prescribed by', val('prescriber', 'prescriber'), { id: 'med-prescriber', max: 120, picks: mix([...doctors, ...used('prescriber')], [], 6) }),
     };
     const shared = String(val('sharesWith', 'shares_with') || '');
     const sharesWith = select('Bottle', shared,
@@ -194,12 +265,10 @@ export function careScreens(ctx) {
     const counted = draft ? !!draft.trackSupply : m ? !!m.track_supply : true;
     const track = select('Count this medicine?', counted ? '1' : '0',
       [['1', 'Yes, count it'], ['0', "Don't count (a spray, an oil)"]], 'med-track');
-    const unit = field('Counted in', val('unit', 'unit') || 'tablets', { id: 'med-unit', max: 20, placeholder: 'tablets, packets, softgels' });
+    const unit = field('Counted in', val('unit', 'unit') || 'tablets', { id: 'med-unit', max: 20, picks: COMMON.unit });
     const countNow = m ? null : field('How many are left now', val('countNow', ''), { id: 'med-count-now', type: 'number', max: 8 });
     const warnAt = field('Warn me when down to', String(val('warnAt', 'warn_at') ?? ''), { id: 'med-warn', type: 'number', max: 8, placeholder: "Empty: a week's worth" });
-    const maxPerDay = field('At most this many times a day (optional)', String(val('maxPerDay', 'max_per_day') ?? ''), { id: 'med-max-day', type: 'number', max: 2 });
-    const minHours = field('At least this many hours apart (optional)', String(val('minHours', 'min_hours') ?? ''), { id: 'med-min-hours', type: 'number', max: 4 });
-    for (const x of [perDose, countNow, warnAt, maxPerDay, minHours]) if (x) x.input.step = 'any';
+    for (const x of [perDose, countNow, warnAt]) if (x) x.input.step = 'any';
     const slotsNow = draft ? draft.slots || [] : (m?.slots || []);
     const slotBoxes = Object.entries(SLOT_LABELS).map(([k, label]) => {
       const box = h('input', { type: 'checkbox', id: `med-slot-${k}`, value: k, checked: slotsNow.includes(k) });
@@ -207,11 +276,10 @@ export function careScreens(ctx) {
     });
     const careNote = field('Notes for Dad and Tony (Mom never sees these)', val('careNote', 'care_note'), { id: 'med-care-note', textarea: true, rows: 2, max: 2000 });
 
-    const ownBottle = h('div.own-bottle', track.el, unit.el, countNow?.el, warnAt.el,
-      h('h3', 'Plan for how often'),
-      h('p.muted.small', 'If Mom picks it sooner, she sees a plain note with these numbers ("Our plan says…") and can still note it. It shows as "Early" in the log.'),
-      maxPerDay.el, minHours.el);
-    const sharedNote = h('p.muted.small', 'The count, warning, and plan come from the medicine it shares a bottle with. Each dose still takes "Each dose uses" from that bottle.');
+    // The "how often" plan (times a day, hours apart) is no longer on this form (Tony, 12-13);
+    // limits already set, like alprazolam's 6 hours, are kept because the form doesn't send them.
+    const ownBottle = h('div.own-bottle', track.el, unit.el, countNow?.el, warnAt.el);
+    const sharedNote = h('p.muted.small', 'The count and warning come from the medicine it shares a bottle with. Each dose still takes "Each dose uses" from that bottle.');
     const sync = () => {
       const isShared = !!sharesWith.input.value;
       ownBottle.classList.toggle('hidden', isShared);
@@ -229,7 +297,7 @@ export function careScreens(ctx) {
       sharesWith: sharesWith.input.value ? Number(sharesWith.input.value) : null,
       perDose: perDose.input.value,
       trackSupply: track.input.value === '1',
-      unit: unit.input.value, warnAt: warnAt.input.value, maxPerDay: maxPerDay.input.value, minHours: minHours.input.value,
+      unit: unit.input.value, warnAt: warnAt.input.value,
       ...(countNow ? { countNow: countNow.input.value } : {}),
       slots: slotBoxes.filter((x) => x.box.checked).map((x) => x.k),
       careNote: careNote.input.value,
@@ -255,7 +323,7 @@ export function careScreens(ctx) {
       h('div.slot-boxes', slotBoxes.map((x) => x.el)),
       h('p.muted.small', 'Morning, Evening, and Bedtime put it on "Today\'s pills". As needed lists it at the bottom. ', h('button.link', { type: 'button', onclick: () => show('care-pill-times') }, 'Change the times of day')),
       careNote.el,
-      h('h2', 'Supply and plan'),
+      h('h2', 'Supply'),
       fresh?.supply && !fresh.shares_with ? supplyPanel(fresh) : null,
       sharesWith.el, perDose.el, sharedNote, ownBottle,
       err,
@@ -277,7 +345,6 @@ export function careScreens(ctx) {
     const s = m.supply;
     const err = errBox();
     const refill = field('New bottle: how many in it', '', { id: 'sup-add', type: 'number', max: 8 });
-    const recount = field('Counted by hand: how many left', '', { id: 'sup-set', type: 'number', max: 8 });
     const send = (kind, input) => async () => {
       try {
         await api(`/api/meds/${m.id}/supply`, { method: 'POST', body: { kind, amount: input.value } });
@@ -285,15 +352,16 @@ export function careScreens(ctx) {
       } catch (x) { fail(err, x); }
     };
     return h(`div.card.panel.supply${s.low ? '.supply-low' : ''}`, { dataset: { ac: s.low ? 'ac-gold' : 'ac-green' } },
-      h('p.supply-count', s.count == null ? 'Not counted yet' : `${s.count} ${s.unit} left`),
+      h('h3', 'On hand'),
+      inventory(m, { big: true }),
       h('p.muted', [
         s.daysLeft != null ? `About ${s.daysLeft} day${s.daysLeft === 1 ? '' : 's'} left.` : null,
         `Warns at ${s.warnAt}.`,
         s.countedAt ? `Last counted ${fmtWhen(s.countedAt)}.` : null,
       ].filter(Boolean).join(' ')),
+      h('p.muted.small', 'Tap ▲ or ▼, or type the number you counted. It saves by itself.'),
       h('div.supply-actions',
-        h('div', refill.el, btn('Add a refill', send('add', refill.input))),
-        h('div', recount.el, btn(s.count == null ? 'Save the count' : 'Correct the count', send('set', recount.input)))),
+        h('div', refill.el, btn('Add a refill', send('add', refill.input)))),
       err,
       h('p.muted.small', 'Refills and counts are kept in the change history and can be undone there.'));
   }
@@ -386,7 +454,8 @@ export function careScreens(ctx) {
   });
 
   function careTodo({ item: t }) {
-    const title = field('What needs doing', t?.title, { id: 'td-title', max: 200 });
+    const title = field('What needs doing', t?.title, { id: 'td-title', max: 200,
+      picks: t ? [] : ['Make an appointment', 'Refill a prescription', "Call the doctor's office", 'Pick up from the pharmacy'] });
     const note = field('Note (optional)', t?.note, { id: 'td-note', textarea: true, rows: 3, max: 1000 });
     const shared = select('Mom can see this?', t?.shared ? '1' : '0', [['0', 'No, only Dad and Tony'], ['1', 'Yes, show it on her tablet']], 'td-shared');
     const err = errBox();
@@ -491,7 +560,8 @@ export function careScreens(ctx) {
 
   // Upload one or more files. Photos and PDFs only, up to 15 MB each.
   function uploader({ kind, entryId, labelField = true, done }) {
-    const label = labelField ? field('Label', '', { id: `up-label-${kind}`, max: 120, placeholder: kind === 'insurance' ? 'For example, Medicare (front)' : 'For example, ER discharge papers' }) : null;
+    const label = labelField ? field('Label', '', { id: `up-label-${kind}`, max: 120,
+      picks: kind === 'insurance' ? ['Medicare (front)', 'Medicare (back)', 'Supplement plan (front)', 'Supplement plan (back)', 'Prescription card'] : ['Discharge papers', 'Lab results', 'Visit summary'] }) : null;
     const input = h('input', { type: 'file', accept: 'image/*,application/pdf', multiple: true, id: `up-file-${kind}` });
     const status = h('p.muted.small');
     const err = errBox();
@@ -557,7 +627,7 @@ export function careScreens(ctx) {
 
   async function recEntry({ item: e }) {
     const day = field('Date', e?.day || toWall(new Date().toISOString()).slice(0, 10), { id: 're-day', type: 'date' });
-    const title = field('What happened', e?.title, { id: 're-title', max: 200, placeholder: 'For example, ER visit, Ocala Regional' });
+    const title = field('What happened', e?.title, { id: 're-title', max: 200, picks: e ? [] : ['Doctor visit', 'ER visit', 'Hospital stay', 'Lab work', 'Medicine change'] });
     const body = field('Details', e?.body, { id: 're-body', textarea: true, rows: 8, max: 20000 });
     const err = errBox();
     const values = () => ({ day: day.input.value, title: title.input.value, body: body.input.value });
@@ -643,7 +713,7 @@ export function careScreens(ctx) {
     const name = field('Name', c?.name, { id: 'ct-name', max: 80, placeholder: 'For example, Dr. Lee, or Dad (cell)' });
     const role = select('Who this is', c?.role || 'doctor', ROLES, 'ct-role');
     const phone = field('Phone number', c?.phone, { id: 'ct-phone', max: 40, type: 'tel' });
-    const note = field('Note (optional)', c?.note, { id: 'ct-note', placeholder: 'For example, after hours: press 2' });
+    const note = field('Note (optional)', c?.note, { id: 'ct-note', picks: ['Primary care', 'Stomach doctor', 'Pharmacy', 'After hours: press 2'] });
     const err = errBox();
     const body = () => ({ name: name.input.value, role: role.input.value, phone: phone.input.value, note: note.input.value });
     return page(

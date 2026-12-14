@@ -39,3 +39,28 @@ Requested by Tony, 12-13. Readings chosen where the ask was open are marked *(re
 2. Under **Settings for my calendars** on the left, click the calendar.
 3. Scroll to **Integrate calendar** and copy **Secret address in iCal format**.
 4. Paste it into the app as above. Anyone with that address can read the calendar, so don't send it in chat or email; if it leaks, use **Reset** next to it in Google and paste the new one.
+
+## Round 2 (Tony, 12-13)
+- **Pages that log something** (a lifeline's steps, breathing, writing a note): the log button ("I did this", "Save") is a large white button with a dark border and a shadow; Back or Cancel is about half the size. *(reading)* The check-in pages keep their bottom bar from round 1.
+- **Doctor's mode date range**: From and To dates (default the last 7 days) plus quick "7 days" and "30 days". The range filters Current medicines and the check-ins.
+- **On plan?** column at the far right of Current medicines:
+  - Scheduled medicines: share of scheduled doses taken in the range. **Yes** at 95% or more, otherwise **No** with the percent. A time counts only once its window has closed, and days before the app's first logged dose aren't counted.
+  - As-needed medicines: **Yes** unless a dose came sooner than the plan allows ("No, 1 early").
+  - Always a link ("2 missed", "Details", "When taken") to a page for that medicine: each day in the range, the time each scheduled dose was taken or **Missed**, and any extra doses. As-needed medicines list each dose and whether it was sooner than the plan.
+- The "For" column moved under the medicine name and "Last taken" was dropped (the detail page shows every time) so the page still fits.
+
+## Round 3 (Tony, 12-13): simpler caregiver forms
+- Boxes that usually take one of a few answers show a row of **tap-to-fill choices** under the label ("Tap one, or type your own"). Typing still works. Chips were chosen over dropdown suggestions because they're visible and work the same on Dad's phone and in the tablet's kiosk browser.
+  - Add a medicine: Name (stopped medicines, to start one again), Dose, What it is for (in use plus common), When to take it, Prescribed by (her doctors from Phone numbers plus prescribers in use), Counted in.
+  - To-do (new item), insurance and record upload labels, medical history entries (new), phone number notes.
+- Add a medicine no longer asks "At most this many times a day" or "At least this many hours apart", or shows the "If Mom picks it sooner…" note. Plans already saved (alprazolam's 6 hours) stay in force; the form simply doesn't send them, and the server keeps fields it isn't sent.
+
+## Round 4 (Tony, 12-13)
+- **Medicines list**: each medicine has an **Order** box (type 1 to put it first, like Jira's admin lists) and an **On hand** count with ▼ and ▲ (or type the number). The count saves by itself a moment after the last tap, as one hand count (kept in the change history, undoable there). Medicines that share a bottle, or aren't counted, show no count. Lifelines and phone numbers get the same Order box.
+- **Edit medicine**: the same On hand control replaces "Counted by hand"; "Add a refill" stays.
+- **Her name**: the home banner reads "Good morning, Andrea" (evening, afternoon; "Hello, Andrea" before 5 AM). Elsewhere only where it reads naturally: the check-in thank-you and the Doctor's mode heading. The name is a caregiver setting (Settings and history > Welcome message), defaulting to Andrea.
+
+## Round 5 (Tony, 12-14): rotating quotes under the greeting
+- Under "Good evening, Andrea", Mom sees a short calming quote with who said it ("— Emily Dickinson, poet"). It changes each time she comes back to the home screen, in a shuffled order that doesn't repeat until all have shown (kept on the tablet).
+- 13 quotes in public/app/quotes.js, about peace, calm, breath and patience. Only accurately attributed lines; doubtful internet attributions (many "Rumi" / "Lao Tzu" lines) are left out.
+- The caregiver Welcome message is now optional: if the family writes one, it joins the rotation (no attribution line). The built-in default message is not shown.

@@ -34,6 +34,7 @@ body { padding-bottom: .6rem; }
 }
 .crown h1 { font-size: 2rem; }
 .crown .greeting { font-family: var(--serif); font-style: italic; font-size: 1.25rem; color: #eadcc4; margin-top: .4rem; }
+.crown .quote-by { font-size: .85rem; color: #cdbfa6; margin-top: .15rem; letter-spacing: .02em; }
 
 /* Four big everyday choices */
 .choices {
@@ -407,3 +408,49 @@ button.link { font: inherit; color: inherit; background: none; border: 0; paddin
 .care-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; margin-bottom: .6rem; }
 .care-head .row { margin-top: 0; }
 .care-head h1 { margin-bottom: 0; }
+
+/* Doctor's mode: date range, On plan column, and the per-medicine detail */
+.dr-head { justify-content: space-between; }
+.dr-range { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; font-size: .85rem; }
+.dr-date { font: inherit; font-size: .85rem; padding: .35rem .5rem; border: 2px solid var(--line); border-radius: 10px; background: var(--lift); color: var(--ink); }
+.dr-range .btn.small { min-height: 2.4rem; }
+.dr-sub { font-family: var(--sans); font-size: .8rem; font-weight: 400; }
+.dr-plan { white-space: nowrap; }
+.dr-table .yes { color: var(--ac-green); font-weight: 700; }
+.dr-table .no, .dr-table td.no { color: var(--help); font-weight: 700; }
+.dr-link { color: var(--ac-slate); text-decoration: underline; font-size: .75rem; }
+.dr-scroll { max-height: 11rem; overflow: auto; }
+.dr-scroll.tall { max-height: calc(100vh - 15rem); }
+
+/* Pages that log something: the log button pops out in white, Back is small and quiet */
+.btn.btn-log {
+  background: var(--lift); color: var(--ink); border: 3px solid var(--ink); font-weight: 700;
+  min-height: 4.2rem; font-size: 1.2rem; padding: .8rem 2.2rem; box-shadow: 0 6px 16px rgba(51, 41, 31, .18);
+}
+.btn.btn-back-small { min-height: 2.6rem; font-size: .85rem; padding: .3rem 1rem; }
+.log-buttons { align-items: center; }
+.dr-for { display: block; color: var(--muted); font-size: .7rem; }
+.dr-table td { padding-top: .25rem; padding-bottom: .25rem; }
+.dr-foot { font-size: .68rem; color: var(--muted); margin-top: .3rem; max-width: none; }
+
+/* Caregiver forms: a row of common answers under a box */
+.picks { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .1rem 0 .4rem; }
+.picks .small { width: 100%; }
+.pick { font: inherit; font-size: .85rem; color: var(--ink); background: var(--card); border: 2px solid var(--line); border-radius: 999px; padding: .35rem .9rem; min-height: 2.6rem; cursor: pointer; }
+.pick[aria-pressed="true"] { background: var(--ac-slate); border-color: var(--ac-slate); color: var(--lift); }
+
+/* Caregiver lists: position box (Jira style) and on-hand count */
+.edit-row { flex-wrap: wrap; padding: .2rem 0; }
+.edit-row .edit-open { min-width: 12rem; }
+.order { display: flex; gap: .2rem; align-items: center; }
+input.pos { font: inherit; width: 3.4rem; text-align: center; padding: .35rem .2rem; border: 2px solid var(--line); border-radius: 10px; background: var(--lift); color: var(--ink); }
+.inv { display: flex; align-items: center; gap: .3rem; }
+.inv-step { min-width: 2.8rem; min-height: 2.8rem; padding: 0; font-size: .9rem; }
+input.inv-num { font: inherit; font-weight: 700; width: 4.6rem; text-align: center; padding: .35rem .2rem; border: 2px solid var(--line); border-radius: 10px; background: var(--lift); color: var(--ink); }
+.inv-status { font-size: .75rem; min-width: 4.5rem; }
+.inv-big .inv-step { min-width: 3.6rem; min-height: 3.4rem; font-size: 1.1rem; }
+.inv-big input.inv-num { width: 6rem; font-size: 1.4rem; }
+input.inv-num::-webkit-inner-spin-button, input.pos::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+input.inv-num, input.pos { -moz-appearance: textfield; }
+.ctl-label { font-size: .7rem; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; margin: 0 .3rem 0 0; }
+label.order { display: flex; align-items: center; margin: 0 0 0 1rem; font-weight: 400; }

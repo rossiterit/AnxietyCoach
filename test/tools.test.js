@@ -536,3 +536,12 @@ test("pill checklist: times per medicine, today's doses, off-schedule flag, care
   await dad('/api/settings/pill-windows', { method: 'PUT', body: { morning: [6, 11], evening: [17, 21], bedtime: [20, 25] } });
   await dad(`/api/meds/${bus.id}/stop`, { method: 'POST', body: {} });
 });
+
+test('the medicine form no longer sends the how-often plan; a saved plan stays as it was', async () => {
+  const r = await dad('/api/meds', { method: 'POST', body: { name: 'Planned', dose: '1 mg', maxPerDay: 2, minHours: 6 } });
+  const id = r.json.item.id;
+  const put = await dad(`/api/meds/${id}`, { method: 'PUT', body: { name: 'Planned', dose: '1 mg', purpose: 'Test', schedule: '', prescriber: '', trackSupply: false } });
+  assert.equal(put.status, 200);
+  const after = (await dad('/api/meds')).json.items.find((m) => m.id === id);
+  assert.deepEqual(after.limits, { maxPerDay: 2, minHours: 6 });
+});
