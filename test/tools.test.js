@@ -132,9 +132,16 @@ test('Mom can undo her own tap right away, but not later and not someone else\'s
   assert.equal(r.json.removed, 1);
   assert.equal((await tablet('/api/log')).json.items.filter((e) => e.type === 'med').length, 2);
 
-  // An old tap: only Dad or Tony can fix it.
+  // A dose from today's pills can be unchecked all day, even after the 2 minutes.
+  const today = id('b');
+  await tablet('/api/log/meds', { method: 'POST', body: { batchId: today, medIds: [meds[1].id] } });
+  const dose = (await tablet('/api/log')).json.items.find((e) => e.type === 'med');
+  db.prepare('UPDATE log_entries SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 10 * 60_000).toISOString(), dose.id);
+  assert.equal((await tablet(`/api/log/${dose.id}/undo`, { method: 'POST', body: {} })).status, 200);
+
+  // An old tap from an earlier day: only Dad or Tony can fix it.
   const old = (await tablet('/api/log')).json.items[0];
-  db.prepare('UPDATE log_entries SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 10 * 60_000).toISOString(), old.id);
+  db.prepare('UPDATE log_entries SET created_at = ?, at = ? WHERE id = ?').run(new Date(Date.now() - 10 * 60_000).toISOString(), new Date(Date.now() - 40 * 3_600_000).toISOString(), old.id);
   assert.equal((await tablet(`/api/log/${old.id}/undo`, { method: 'POST', body: {} })).status, 403);
 
   // Dad fixes the time, then removes it, then restores it; each is in the history and can be undone.
@@ -360,6 +367,27 @@ test('sleep is asked once a day; GAD-7 is scored only when all seven are answere
   r = await tablet('/api/log/checkin', { method: 'POST', body: { clientId: id('c'), sleep: 'lots', gad7: { answers: [9, -1, 'x'] } } });
   assert.equal(r.json.item.details.sleep, undefined);
   assert.deepEqual(r.json.item.details.gad7.answers, [null, null, null, null, null, null, null]);
+});
+
+test('hours slept are entered once a day and then locked; water and anxiety carry forward', async () => {
+  db.prepare("UPDATE log_entries SET removed_at = 'x' WHERE type = 'checkin'").run();
+  let t = (await tablet('/api/checkin/choices')).json.today;
+  assert.deepEqual(t, { sleepHours: null, water: null, level: null });
+  const first = id('c');
+  let r = await tablet('/api/log/checkin', { method: 'POST', body: { clientId: first, level: 6, sleepHours: 5.5, water: 2 } });
+  assert.equal(r.json.item.details.sleepHours, 5.5);
+  // The same check-in can still change it while she's on it.
+  r = await tablet('/api/log/checkin', { method: 'POST', body: { clientId: first, level: 6, sleepHours: 6, water: 2 } });
+  assert.equal(r.json.item.details.sleepHours, 6);
+  t = (await tablet('/api/checkin/choices')).json;
+  assert.deepEqual(t.today, { sleepHours: 6, water: 2, level: 6 });
+  assert.equal(t.sleepAskedToday, true);
+  // A later check-in can't change it, but water and anxiety update.
+  r = await tablet('/api/log/checkin', { method: 'POST', body: { clientId: id('c'), level: 3, sleepHours: 9, water: 4 } });
+  assert.equal(r.json.item.details.sleepHours, undefined);
+  assert.deepEqual((await tablet('/api/checkin/choices')).json.today, { sleepHours: 6, water: 4, level: 3 });
+  assert.equal((await tablet('/api/log/checkin', { method: 'POST', body: { clientId: id('c'), water: -1 } })).status, 400);
+  assert.equal((await tablet('/api/log/checkin', { method: 'POST', body: { clientId: id('c'), sleepHours: 30 } })).status, 400);
 });
 
 test('"Not now" on the GAD-7 holds it off for a day', async () => {

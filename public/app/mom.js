@@ -40,7 +40,9 @@ export function momScreens(ctx) {
   }
 
   // ---------------- today's pills (the checklist) ----------------
-  const justTaken = new Map(); // `${dayStart}:${medId}:${slot}` -> time, so an offline tap still shows as done
+  // One tap checks a box and notes the dose; another tap unchecks it and takes it off the log.
+  // No in-between screens. The plan (hours apart, times a day) shows as a quiet line, never a stop.
+  const justTaken = new Map(); // `${dayStart}:${medId}:${slot}` -> { at, id, batchId }, so an offline tap still shows
 
   function hourOfPillDay(ms = Date.now()) {
     const [hh, mm] = toWall(new Date(ms).toISOString()).slice(11).split(':').map(Number);
@@ -51,116 +53,135 @@ export function momScreens(ctx) {
   const hourLabel = (x) => { const hr = x % 24; return `${hr % 12 || 12} ${hr < 12 ? 'AM' : 'PM'}`; };
   const windowText = (w) => `${hourLabel(w[0])} to ${hourLabel(w[1])}`;
 
-  // Which of today's doses fill which time (a dose noted from the full list fills the first open time).
+  // Which of today's doses fill which time (a dose with no time noted fills the first open one).
   function filledSlots(m) {
     const out = {};
     const untagged = m.takenToday.filter((t) => !t.slot);
     for (const slot of m.slots.filter((x) => x !== 'prn')) {
       const hit = m.takenToday.find((t) => t.slot === slot) || untagged.shift();
-      if (hit) out[slot] = hit.at;
+      if (hit) out[slot] = hit;
     }
     return out;
   }
 
-  async function meds({ noted } = {}) {
+  // An as-needed (or unscheduled) medicine shows checked while its last dose is recent.
+  function recentDose(m) {
+    const last = m.takenToday[m.takenToday.length - 1];
+    if (!last) return null;
+    const hours = m.limits?.minHours || 4;
+    return Date.now() - Date.parse(last.at) < hours * 3_600_000 ? last : null;
+  }
+
+  async function meds() {
     const root = page(h('h1', "Today's pills"), loading());
     const data = await load('/api/meds/today', null);
     if (!data) { root.replaceChildren(h('h1', "Today's pills"), h('p.lead', "Your medicines couldn't load right now."), backHome()); return root; }
     const { items, windows, dayStart } = data;
-    root.replaceChildren(h('h1', "Today's pills"));
+    root.replaceChildren(h('div.title-row', h('h1', "Today's pills"), h('p.muted', 'Tap a box when you take it. Tap again to undo.')));
     if (!items.length) {
       root.append(h('p.lead', 'Your medicines will show here once Dad adds them.'), backHome());
       return root;
     }
-    if (noted) {
-      const bar = h('div.card.panel.noted-bar', { dataset: { ac: 'ac-green' } },
-        h('span', `Noted ${noted.name} at ${fmtTime(noted.at)}.`),
-        h('button.btn.btn-secondary.small', { type: 'button', onclick: async () => {
-          try { await undoBatch(noted.batchId); justTaken.delete(noted.key); show('meds'); } catch (err) { bar.append(h('p.note.warn', err.message)); }
-        } }, 'Undo'));
-      setTimeout(() => bar.isConnected && bar.remove(), UNDO_MS);
-      root.append(bar);
-    }
+    const sections = h('div.pill-sections');
     const order = ['morning', 'evening', 'bedtime'].sort((a, b) => Number(inWindow(windows[b])) - Number(inWindow(windows[a])));
     for (const slot of order) {
       const list = items.filter((m) => m.slots.includes(slot));
       if (!list.length) continue;
       const now = inWindow(windows[slot]);
-      root.append(h(`div.card.panel.pill-section${now ? '.pill-now' : ''}`, { dataset: { ac: now ? 'ac-green' : 'ac-slate' } },
+      sections.append(h(`div.card.panel.pill-section${now ? '.pill-now' : ''}`, { dataset: { ac: now ? 'ac-green' : 'ac-slate' } },
         h('h2', `${SLOT_LABELS[slot]}`, h('span.muted.pill-window', ` · ${windowText(windows[slot])}`)),
         h('div.pill-list', list.map((m) => {
           const key = `${dayStart}:${m.id}:${slot}`;
-          const at = filledSlots(m)[slot] || justTaken.get(key);
-          return pillRow(m, at ? `Taken ${fmtTime(at)}` : m.purpose, !!at, () => pillTap(m, slot, windows, key));
+          const entry = justTaken.has(key) ? justTaken.get(key) : filledSlots(m)[slot];
+          return pillRow(m, { slot, key, entry, idle: m.purpose });
         }))));
     }
     const prn = items.filter((m) => m.slots.includes('prn'));
     if (prn.length) {
-      root.append(h('div.card.panel.pill-section', { dataset: { ac: 'ac-plum' } },
+      sections.append(h('div.card.panel.pill-section', { dataset: { ac: 'ac-plum' } },
         h('h2', 'As needed'),
         h('div.pill-list', prn.map((m) => {
+          const key = `${dayStart}:${m.id}:prn`;
           const notes = planNotes(m);
           const next = notes.length ? notes[0].replace(/^Last taken [^.]*\. /, '') : null;
-          return pillRow(m, next || (m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : m.purpose), false, () => pillTap(m, null, windows));
+          const entry = justTaken.has(key) ? justTaken.get(key) : recentDose(m);
+          return pillRow(m, { key, entry, idle: next || (m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : m.purpose) });
         }))));
     }
     const other = items.filter((m) => !m.slots.length);
     if (other.length) {
-      root.append(h('div.card.panel.pill-section', { dataset: { ac: 'ac-slate' } },
+      sections.append(h('div.card.panel.pill-section', { dataset: { ac: 'ac-slate' } },
         h('h2', 'Other medicines'),
-        h('div.pill-list', other.map((m) => pillRow(m, m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : m.purpose, false, () => pillTap(m, null, windows))))));
+        h('div.pill-list', other.map((m) => {
+          const key = `${dayStart}:${m.id}:other`;
+          const entry = justTaken.has(key) ? justTaken.get(key) : recentDose(m);
+          return pillRow(m, { key, entry, idle: m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : m.purpose });
+        }))));
     }
-    root.append(h('div.row.wrap-row',
-      h('button.btn.btn-secondary', { type: 'button', onclick: () => show('meds-all') }, 'See all my medicines'),
-      backHome()));
+    // On the tablet in landscape the groups sit in two columns, split so both are about as tall.
+    const all = [...sections.children];
+    const weight = (el) => 1 + 2 * el.querySelectorAll('.pill-wrap').length; // a heading is about half a pill
+    let best = null;
+    for (let mask = 0; mask < 1 << all.length; mask += 1) {
+      const left = all.filter((_, i) => mask & (1 << i));
+      const right = all.filter((_, i) => !(mask & (1 << i)));
+      const tall = Math.max(...[left, right].map((c) => c.reduce((t, el) => t + weight(el), 0)));
+      if (left.length && (!best || tall < best.tall || (tall === best.tall && mask & 1 && !(best.mask & 1)))) best = { tall, left, right, mask };
+    }
+    sections.replaceChildren(h('div.pill-col', best.left), h('div.pill-col', best.right));
+    root.append(sections);
     return root;
   }
 
-  function pillRow(m, sub, taken, onTap) {
-    const b = h('button.card.med.pill-row', { type: 'button', 'aria-pressed': String(taken), disabled: taken, dataset: { ac: 'ac-green' } },
+  function pillRow(m, { slot, key, entry, idle }) {
+    const sub = h('span.med-line');
+    const msg = h('span.pill-msg.hidden', { role: 'status' });
+    const b = h('button.card.med.pill-row', { type: 'button', dataset: { ac: 'ac-green' } },
       h('span.check', { 'aria-hidden': 'true' }),
-      h('span.med-body',
-        h('span.med-name', m.name, m.dose ? h('span.med-dose', ` ${m.dose}`) : null),
-        sub ? h(taken ? 'span.med-last' : 'span.med-line', sub) : null));
-    if (!taken) b.addEventListener('click', onTap);
+      h('span.med-body', h('span.med-name', m.name, m.dose ? h('span.med-dose', ` ${m.dose}`) : null), sub, msg));
+    const paint = () => {
+      b.setAttribute('aria-pressed', String(!!entry));
+      sub.className = entry ? 'med-last' : 'med-line';
+      sub.textContent = entry ? `Taken ${fmtTime(entry.at)}` : (idle || '');
+    };
+    const say = (text) => { msg.textContent = text; msg.classList.toggle('hidden', !text); };
+    paint();
+    let busy = false;
+    b.addEventListener('click', async () => {
+      if (busy) return;
+      busy = true;
+      say('');
+      const was = entry;
+      try {
+        if (!was) {
+          // Check it: show it right away, then note it (queued if the tablet is offline).
+          const batchId = newId('b');
+          entry = { at: new Date().toISOString(), batchId };
+          justTaken.set(key, entry);
+          paint();
+          const r = await tap('/api/log/meds', { batchId, medIds: [m.id], ...(slot ? { slot } : {}) });
+          entry.id = r.items?.[0]?.id;
+        } else {
+          // Uncheck it: take that dose off the log.
+          entry = null;
+          justTaken.set(key, null);
+          paint();
+          if (was.id) await api(`/api/log/${was.id}/undo`, { method: 'POST', body: {} });
+          else if (was.batchId) await undoBatch(was.batchId);
+        }
+      } catch (err) {
+        entry = was;
+        justTaken.set(key, was);
+        paint();
+        say(err instanceof Offline ? "The tablet is offline, so that couldn't change yet." : err.message);
+      } finally {
+        busy = false;
+      }
+    });
     // A ? beside each pill opens just that medicine in the guide (a sibling, since buttons can't nest).
     const q = h('button.pill-q', { type: 'button', 'aria-label': `What ${m.name} is for` }, '?');
     q.addEventListener('click', () => show('guide', { from: 'meds', params: {}, only: m.id }));
     return h('div.pill-wrap', b, q);
-  }
-
-  function pillNotes(m, slot, windows) {
-    const notes = [];
-    if (slot && !inWindow(windows[slot])) notes.push(`This is your ${SLOT_LABELS[slot].toLowerCase()} pill. Its usual time is ${windowText(windows[slot])}.`);
-    return [...notes, ...planNotes(m)];
-  }
-
-  async function logPill(m, slot, key) {
-    const batchId = newId('b');
-    await tap('/api/log/meds', { batchId, medIds: [m.id], ...(slot ? { slot } : {}) });
-    const at = new Date().toISOString();
-    if (key) justTaken.set(key, at);
-    show('meds', { noted: { batchId, name: m.name, at, key } });
-  }
-
-  async function pillTap(m, slot, windows, key) {
-    const notes = pillNotes(m, slot, windows);
-    if (notes.length) return show('pill-check', { m, slot, notes, key });
-    try { await logPill(m, slot, key); } catch (err) { show('meds'); }
-  }
-
-  function pillCheck({ m, slot, notes, key }) {
-    const yes = h('button.btn.btn-primary.big', { type: 'button', onclick: async () => {
-      yes.disabled = true;
-      try { await logPill(m, slot, key); } catch (err) { yes.disabled = false; yes.after(h('p.note.warn', err.message)); }
-    } }, 'Yes, note it now');
-    return page(
-      h('h1', 'Just so you know'),
-      h('div.card.confirm-item', { dataset: { ac: 'ac-green' } },
-        h('p.med-name', m.name, m.dose ? h('span.med-dose', ` ${m.dose}`) : null),
-        notes.map((n) => h('p.plan-note', n))),
-      h('div.row.wrap-row', yes, h('button.btn.btn-secondary', { type: 'button', onclick: () => show('meds') }, 'Not now')),
-    );
   }
 
   // ---------------- the "?" medicine guide (read-only, never caregiver notes) ----------------
@@ -194,40 +215,6 @@ export function momScreens(ctx) {
     return root;
   }
 
-  // ---------------- all medicines (pick several, confirm once) ----------------
-  async function medsAll() {
-    const root = page(h('h1', 'Your medicines'), loading());
-    const { items } = await load('/api/meds', { items: [] });
-    root.replaceChildren(h('h1', 'Your medicines'));
-    if (!items.length) {
-      root.append(h('p.lead', 'Your medicines will show here once Dad adds them.'), backHome());
-      return root;
-    }
-    root.append(h('p.lead', "Tap the ones you're about to take."));
-    const chosen = new Set();
-    const go = h('button.btn.btn-primary.big', { type: 'button', disabled: true, onclick: () => show('meds-confirm', { meds: items.filter((m) => chosen.has(m.id)) }) }, "I'm taking these");
-    const list = h('div.med-list', items.map((m) => {
-      const card = h('button.card.med', { type: 'button', 'aria-pressed': 'false', dataset: { ac: 'ac-green' } },
-        h('span.check', { 'aria-hidden': 'true' }),
-        h('span.med-body',
-          h('span.med-name', m.name, m.dose ? h('span.med-dose', ` ${m.dose}`) : null),
-          m.purpose ? h('span.med-line', `For: ${m.purpose}`) : null,
-          m.schedule ? h('span.med-line', `When: ${m.schedule}`) : null,
-          m.prescriber ? h('span.med-line', `From: ${m.prescriber}`) : null,
-          h('span.med-last', m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : 'Not noted yet'),
-        ));
-      card.addEventListener('click', () => {
-        if (chosen.has(m.id)) chosen.delete(m.id); else chosen.add(m.id);
-        card.setAttribute('aria-pressed', String(chosen.has(m.id)));
-        go.disabled = !chosen.size;
-        go.textContent = chosen.size ? `I'm taking these (${chosen.size})` : "I'm taking these";
-      });
-      return card;
-    }));
-    root.append(list, h('div.sticky-go', go, h('button.btn.btn-secondary', { type: 'button', onclick: () => show('meds') }, "Back to today's pills")));
-    return root;
-  }
-
   // The plan Dad or Tony set (times a day, hours apart), as plain facts. Never blocks her.
   function planNotes(m, now = Date.now()) {
     const { maxPerDay, minHours } = m.limits || {};
@@ -248,78 +235,24 @@ export function momScreens(ctx) {
     return notes;
   }
 
-  function medsConfirm({ meds: chosen }) {
-    const yes = h('button.btn.btn-primary.big', {
-      type: 'button',
-      onclick: async () => {
-        yes.disabled = true;
-        const batchId = newId('b');
-        try {
-          await tap('/api/log/meds', { batchId, medIds: chosen.map((m) => m.id) });
-          show('meds-noted', { batchId, meds: chosen, at: new Date().toISOString() });
-        } catch (err) {
-          yes.disabled = false;
-          yes.after(h('p.note.warn', err.message));
-        }
-      },
-    }, 'Yes, note them');
-    return page(
-      h('h1', "You're about to take"),
-      h('div.confirm-list', chosen.map((m) => h('div.card.confirm-item', { dataset: { ac: 'ac-green' } },
-        h('p.med-name', m.name, m.dose ? h('span.med-dose', ` ${m.dose}`) : null),
-        ...((notes) => [
-          // The plan note already says when it was last taken; don't say it twice.
-          notes.some((n) => n.startsWith('Last taken')) ? null
-            : h('p.med-last', m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : 'Not noted yet'),
-          notes.map((n) => h('p.plan-note', n)),
-        ])(planNotes(m)),
-      ))),
-      h('div.row.wrap-row', yes, h('button.btn.btn-secondary', { type: 'button', onclick: () => show('meds-all') }, 'Go back')),
-    );
-  }
-
-  function medsNoted({ batchId, meds: taken, at }) {
-    return noted({
-      title: `Noted at ${fmtTime(at)}`,
-      lines: [taken.map((m) => m.name).join(', ')],
-      onUndo: () => undoBatch(batchId),
-    });
-  }
-
   // ---------------- check-in ----------------
   // Saved after every step, as one log entry, so even a partial check-in is kept.
   function checkinState() {
-    return { clientId: newId('c'), level: null, body: [], triggers: [], triggerNote: '', tried: [], redFlags: [], sleep: null, gad7: null };
+    return { clientId: newId('c'), level: null, body: [], triggers: [], triggerNote: '', tried: [], redFlags: [], sleepHours: null, water: null, gad7: null };
   }
 
   async function save(ci) {
-    const { clientId, level, body, triggers, triggerNote, tried, redFlags, sleep, gad7 } = ci;
-    if (level == null && !body.length && !triggers.length && !tried.length && !redFlags.length && !triggerNote && !sleep && !gad7) return;
-    await tap('/api/log/checkin', { clientId, level, body, triggers, triggerNote, tried, redFlags, sleep, gad7, at: ci.at });
+    const { clientId, level, body, triggers, triggerNote, tried, redFlags, sleepHours, water, gad7 } = ci;
+    if (level == null && !body.length && !triggers.length && !tried.length && !redFlags.length && !triggerNote && sleepHours == null && water == null && !gad7) return;
+    await tap('/api/log/checkin', { clientId, level, body, triggers, triggerNote, tried, redFlags, sleepHours, water, gad7, at: ci.at });
   }
 
-  // After the 0 to 10 level: the sleep question once a day, then "What are you noticing?".
-  async function afterLevel(ci) {
-    const c = await choices();
-    if (!c.sleepAskedToday && !ci.sleep) show('checkin-sleep', { ci });
-    else show('checkin-body', { ci });
-  }
-
-  function checkinSleep({ ci }) {
-    const go = async (key) => {
-      ci.sleep = key;
-      if (choicesCache) choicesCache.sleepAskedToday = true;
-      await save(ci).catch(() => {});
-      show('checkin-body', { ci });
-    };
-    return page(
-      h('h1', 'About how much did you sleep last night?'),
-      h('div.sleep-choices', SLEEP_CHOICES.map(([key, label]) =>
-        h('button.btn.btn-secondary.big.sleep-btn', { type: 'button', onclick: () => go(key) }, label))),
-      h('div.row.wrap-row.step-buttons',
-        h('button.btn.btn-secondary', { type: 'button', onclick: () => go('skipped') }, 'Skip'),
-        h('button.btn.btn-secondary', { type: 'button', onclick: async () => { await save(ci).catch(() => {}); show('home'); } }, 'Done for now')),
-    );
+  // The bottom bar on every check-in page: big Back and Next, with "Done for now" between.
+  function stepNav({ back, next, nextLabel = 'Next', done, doneLabel = 'Done for now' }) {
+    return h('nav.step-nav',
+      back ? h('button.btn.btn-secondary.nav-back', { type: 'button', onclick: back }, h('span', { 'aria-hidden': 'true' }, '‹'), 'Back') : h('span'),
+      done ? h('button.btn.btn-secondary.nav-done', { type: 'button', onclick: done }, doneLabel) : h('span'),
+      next ? h('button.btn.btn-primary.nav-next', { type: 'button', onclick: next }, nextLabel, h('span', { 'aria-hidden': 'true' }, '›')) : h('span'));
   }
 
   // ---------------- GAD-7 (weekly, optional; standard wording, word for word) ----------------
@@ -337,7 +270,7 @@ export function momScreens(ctx) {
           type: 'button', 'aria-pressed': String(g.difficulty === v),
           onclick: async () => { g.difficulty = v; await finish(); },
         }, label))),
-        h('div.row.wrap-row.step-buttons', h('button.btn.btn-secondary', { type: 'button', onclick: finish }, 'Skip')),
+        stepNav({ back: () => show('gad7', { ci, i: 6 }), next: finish, nextLabel: 'Skip' }),
       );
     }
     const next = async () => { await save(ci).catch(() => {}); show('gad7', { ci, i: i + 1 }); };
@@ -348,9 +281,10 @@ export function momScreens(ctx) {
         type: 'button', 'aria-pressed': String(g.answers[i] === v),
         onclick: async () => { g.answers[i] = v; await next(); },
       }, label))),
-      h('div.row.wrap-row.step-buttons',
-        h('button.btn.btn-secondary', { type: 'button', onclick: next }, 'Skip this one'),
-        h('button.btn.btn-secondary', { type: 'button', onclick: finish }, 'Stop here')),
+      stepNav({
+        back: () => (i > 0 ? show('gad7', { ci, i: i - 1 }) : show('checkin-done', { ci })),
+        next, nextLabel: g.answers[i] == null ? 'Skip' : 'Next', done: finish, doneLabel: 'Stop here',
+      }),
     );
   }
 
@@ -359,12 +293,10 @@ export function momScreens(ctx) {
     return page(h('h1', "Thank you, that's saved."), h('p.lead', 'You can go back to whatever you like now.'), backHome());
   }
 
-  function stepButtons(ci, next, { skipLabel = 'Skip', showNext = true } = {}) {
-    return h('div.row.wrap-row.step-buttons',
-      showNext ? h('button.btn.btn-primary.big', { type: 'button', onclick: async () => { await save(ci).catch(() => {}); next(); } }, 'Next') : null,
-      h('button.btn.btn-secondary', { type: 'button', onclick: async () => { await save(ci).catch(() => {}); next(); } }, skipLabel),
-      h('button.btn.btn-secondary', { type: 'button', onclick: async () => { await save(ci).catch(() => {}); show('home'); } }, 'Done for now'),
-    );
+  // Save as she goes, then move. Back and Next both keep what she tapped.
+  function stepButtons(ci, back, next) {
+    const go = (fn) => async () => { await save(ci).catch(() => {}); fn(); };
+    return stepNav({ back: go(back), next: go(next), done: go(() => show('home')) });
   }
 
   function chips(options, selected, { cls = '', onToggle } = {}) {
@@ -398,27 +330,71 @@ export function momScreens(ctx) {
     };
   }
 
-  function feeling(params = {}) {
-    const ci = params.ci || checkinState();
+  // First page: how anxious, hours slept (once a day, then locked), and cups of water today.
+  // Anxiety and water start from her last answers, so she only changes what's different.
+  async function feeling(params = {}) {
+    const c = await choices();
+    const t = c.today || {};
+    let ci = params.ci;
+    if (!ci) {
+      ci = checkinState();
+      ci.level = t.level ?? null;
+      ci.water = t.water ?? null;
+      ci.prefill = { level: ci.level, water: ci.water };
+    }
     ci.at ||= new Date().toISOString();
-    const scale = h('div.scale', Array.from({ length: 11 }, (_, n) => {
+    const sleepLocked = t.sleepHours != null && ci.sleepHours == null;
+
+    const scaleBtns = Array.from({ length: 11 }, (_, n) => {
       const b = h('button.scale-btn', { type: 'button', 'aria-pressed': String(ci.level === n) },
         h('span.scale-num', String(n)),
         h('span.scale-label', n === 0 ? 'Calm' : n === 5 ? 'Hard' : n === 10 ? 'Worst ever' : ''));
-      b.addEventListener('click', async () => {
+      b.addEventListener('click', () => {
         ci.level = n;
-        await save(ci).catch(() => {});
-        await afterLevel(ci);
+        scaleBtns.forEach((x, i) => x.setAttribute('aria-pressed', String(i === n)));
       });
       return b;
-    }));
+    });
+
+    let sleepRow;
+    if (sleepLocked) {
+      sleepRow = h('div.ci-row.locked', h('span.ci-label', 'Hours slept last night'),
+        h('span.ci-locked', '✓ ', sleepText(t.sleepHours), h('span.muted', ' · saved earlier today')));
+    } else {
+      const btns = SLEEP_HOURS.map(([v, label]) => {
+        const b = h('button.chip.hour-chip', { type: 'button', 'aria-pressed': String(ci.sleepHours === v) }, label);
+        b.addEventListener('click', () => {
+          ci.sleepHours = ci.sleepHours === v ? null : v;
+          btns.forEach((x, i) => x.setAttribute('aria-pressed', String(SLEEP_HOURS[i][0] === ci.sleepHours)));
+        });
+        return b;
+      });
+      sleepRow = h('div.ci-row', h('span.ci-label', 'Hours slept last night'), h('div.hour-chips', btns));
+    }
+
+    const cups = h('span.cups-num');
+    const nudge = h('span.water-nudge');
+    const step = (d) => h('button.btn.btn-secondary.stepper', {
+      type: 'button', 'aria-label': d > 0 ? 'One more cup' : 'One less cup',
+      onclick: () => { ci.water = Math.max(0, Math.min(40, (ci.water ?? 0) + d)); paintWater(); },
+    }, d > 0 ? '+' : '−');
+    const waterRow = h('div.ci-row.water', h('span.ci-label', 'Cups of water today'), h('div.water-ctl', step(-1), cups, step(1)), nudge);
+    function paintWater() {
+      const n = ci.water ?? 0;
+      cups.textContent = String(n);
+      const changed = ci.water !== ci.prefill?.water;
+      nudge.textContent = changed ? 'Thank you. Every cup helps.' : 'How about a cup of water now? Tap + for each cup.';
+      waterRow.classList.toggle('urge', !changed);
+    }
+    paintWater();
+
+    const leave = (to) => async () => { await save(ci).catch(() => {}); show(to, { ci }); };
     return page(
       h('h1', 'How anxious do you feel right now?'),
-      h('p.lead', 'Tap a number. 0 is calm, 10 is the worst ever.'),
-      scale,
-      h('div.row.wrap-row.step-buttons',
-        h('button.btn.btn-secondary', { type: 'button', onclick: () => afterLevel(ci) }, 'Skip'),
-        h('button.btn.btn-secondary', { type: 'button', onclick: () => show('home') }, 'Done for now')),
+      h('div.scale', scaleBtns),
+      sleepRow,
+      waterRow,
+      stepNav({ back: () => show('home'), next: leave('checkin-body'), done: leave('home') }),
     );
   }
 
@@ -439,7 +415,7 @@ export function momScreens(ctx) {
       chips(c.body, ci.body),
       h('h2.flag-head', 'Also tap if you have any of these:'),
       flags,
-      stepButtons(ci, () => show('checkin-triggers', { ci })),
+      stepButtons(ci, () => show('feeling', { ci }), () => show('checkin-triggers', { ci })),
     );
   }
 
@@ -453,7 +429,7 @@ export function momScreens(ctx) {
       chips(c.triggers, ci.triggers),
       h('label', { htmlFor: 'trigger-note' }, 'A few words, if you like'),
       Object.assign(note, { id: 'trigger-note' }),
-      stepButtons(ci, () => show('checkin-tried', { ci })),
+      stepButtons(ci, () => show('checkin-body', { ci }), () => show('checkin-tried', { ci })),
     );
   }
 
@@ -463,7 +439,7 @@ export function momScreens(ctx) {
       h('h1', 'Have you tried anything yet?'),
       h('p.lead', 'Tap any that fit, or skip.'),
       chips(c.tried, ci.tried),
-      stepButtons(ci, () => show('checkin-done', { ci })),
+      stepButtons(ci, () => show('checkin-triggers', { ci }), () => show('checkin-done', { ci })),
     );
   }
 
@@ -484,14 +460,14 @@ export function momScreens(ctx) {
         } }, 'Not now'))) : null;
     const offers = high
       ? [
-        h('button.choice.offer', { type: 'button', dataset: { ac: 'help' }, onclick: () => show('help') }, h('span.choice-title', 'Get help'), h('span.choice-sub', 'Who to call, and when')),
+        h('button.choice.offer', { type: 'button', dataset: { ac: 'help' }, onclick: () => show('help') }, h('span.choice-title', 'Panic'), h('span.choice-sub', 'Who to call, and when')),
         h('button.choice.offer', { type: 'button', dataset: { ac: 'ac-plum' }, onclick: () => show('calmer') }, h('span.choice-title', 'A lifeline'), h('span.choice-sub', 'Breathing and other things that help')),
         h('button.choice.offer', { type: 'button', dataset: { ac: 'ac-green' }, onclick: () => show('meds') }, h('span.choice-title', 'My meds'), h('span.choice-sub', 'Your medicines list')),
       ]
       : [
         h('button.choice.offer', { type: 'button', dataset: { ac: 'ac-plum' }, onclick: () => show('calmer') }, h('span.choice-title', 'A lifeline'), h('span.choice-sub', 'Breathing and other things that help')),
         h('button.choice.offer', { type: 'button', dataset: { ac: 'ac-green' }, onclick: () => show('meds') }, h('span.choice-title', 'My meds'), h('span.choice-sub', 'Your medicines list')),
-        h('button.choice.offer', { type: 'button', dataset: { ac: 'help' }, onclick: () => show('help') }, h('span.choice-title', 'Get help'), h('span.choice-sub', 'Who to call, and when')),
+        h('button.choice.offer', { type: 'button', dataset: { ac: 'help' }, onclick: () => show('help') }, h('span.choice-title', 'Panic'), h('span.choice-sub', 'Who to call, and when')),
       ];
     return page(
       h('h1', 'Thank you for checking in.'),
@@ -500,7 +476,6 @@ export function momScreens(ctx) {
         : 'Feelings come and go. If you like, you could try one of these.'),
       gad7Offer,
       h('div.offers', offers),
-      backHome(),
     );
   }
 
@@ -538,15 +513,13 @@ export function momScreens(ctx) {
   async function help() {
     const list = await contacts();
     return h('section.wrap.page.help',
-      h('h1', 'Getting help'),
-      h('p.lead', "This tablet can't make calls. Use your phone, or ask Dad."),
+      h('div.title-row', h('h1', 'Getting help'), h('p.muted', "This tablet can't make calls. Use your phone, or ask Dad.")),
       h('div.help-list', ['911', '988', 'fluids', 'worse'].map((k) => helpCard(k, list))),
       list.length ? h('div.card.people', { dataset: { ac: 'ac-green' } },
         h('h2', 'People you can call'),
         h('ul.people-list', list.map((p) => h('li',
           h('span.p-name', p.name, p.note ? h('span.p-note', ` · ${p.note}`) : null),
           h('span.p-phone', p.phone))))) : null,
-      backHome(),
     );
   }
 
@@ -581,8 +554,8 @@ export function momScreens(ctx) {
         h('button.lifeline-open', { type: 'button', onclick: () => show(l.kind === 'breathing' ? 'breathing' : 'lifeline', { lifeline: l }) },
           h('span.choice-title', l.title), l.summary ? h('span.choice-sub', l.summary) : null),
         star);
-    })), backHome());
-    if (!items.length) root.insertBefore(h('p.lead', 'Nothing here yet.'), root.lastChild);
+    })));
+    if (!items.length) root.append(h('p.lead', 'Nothing here yet.'));
     return root;
   }
 
@@ -707,10 +680,10 @@ export function momScreens(ctx) {
       h('div.choices.inner',
         h('button.choice', { type: 'button', dataset: { ac: 'ac-gold' }, onclick: () => show('notes') },
           h('span.choice-title', 'My notes and questions'), h('span.choice-sub', 'Things to remember, and questions for your doctor')),
-        soon('My medical plan', 'Your current plan and appointments', 'ac-slate'),
+        h('button.choice', { type: 'button', dataset: { ac: 'ac-slate' }, onclick: () => show('plan') },
+          h('span.choice-title', 'My medical plan'), h('span.choice-sub', 'Your appointments, from your calendar')),
         soon('Care providers', 'Your doctors and how to reach them', 'ac-green'),
         soon('Links', 'Portals and websites, with how to get in', 'ac-plum')),
-      backHome(),
     );
   }
 
@@ -734,7 +707,7 @@ export function momScreens(ctx) {
 
     root.replaceChildren(
       h('h1', 'My notes and questions'),
-      h('div.card.panel', { dataset: { ac: 'ac-gold' } },
+      h('div.notes-grid', h('div.card.panel', { dataset: { ac: 'ac-gold' } },
         h('h2', 'Questions for my doctor'),
         questions.length ? h('ul.note-list', questions.map(item)) : h('p.muted', 'No questions right now.'),
         h('button.btn.btn-primary', { type: 'button', onclick: () => show('note-edit', { kind: 'question' }) }, 'Add a question'),
@@ -742,8 +715,8 @@ export function momScreens(ctx) {
       h('div.card.panel', { dataset: { ac: 'ac-slate' } },
         h('h2', 'My notes'),
         mine.length ? h('ul.note-list', mine.map(item)) : h('p.muted', 'No notes yet.'),
-        h('button.btn.btn-primary', { type: 'button', onclick: () => show('note-edit', { kind: 'note' }) }, 'Add a note')),
-      h('div.row.wrap-row', h('button.btn.btn-secondary', { type: 'button', onclick: () => show('question') }, 'Back'), backHome()),
+        h('button.btn.btn-primary', { type: 'button', onclick: () => show('note-edit', { kind: 'note' }) }, 'Add a note'))),
+      h('div.row.wrap-row', h('button.btn.btn-secondary', { type: 'button', onclick: () => show('question') }, 'Back')),
     );
     return root;
   }
@@ -791,7 +764,7 @@ export function momScreens(ctx) {
     if (e.type === 'lifeline') return e.details.title;
     const d = e.details;
     const parts = [d.level != null ? `Check-in: ${d.level} out of 10` : 'Check-in'];
-    if (d.sleep && SLEEP_LABELS[d.sleep]) parts.push(`Slept: ${SLEEP_LABELS[d.sleep].toLowerCase()}`);
+    for (const p of [sleepPart(d), waterPart(d)]) if (p) parts.push(p);
     if (d.body?.length) parts.push(d.body.join(', '));
     if (d.gad7?.answers) parts.push('Weekly questions');
     return parts.join(' · ');
@@ -816,15 +789,16 @@ export function momScreens(ctx) {
         } catch (err) { b.after(h('p.note.warn', err.message)); }
       });
       return b;
-    })), backHome());
+    })));
     return root;
   }
 
   async function myLog() {
     const root = page(h('h1', 'My log'), loading());
     const { items } = await load('/api/log?days=7', { items: [] });
-    root.replaceChildren(h('h1', 'My log'), h('p.lead', 'The last 7 days.'));
-    if (!items.length) root.append(h('p.lead', 'Nothing noted yet.'));
+    const scroll = h('div.log-scroll');
+    root.replaceChildren(h('div.title-row', h('h1', 'My log'), h('p.muted', 'The last 7 days.')), scroll);
+    if (!items.length) scroll.append(h('p.lead', 'Nothing noted yet.'));
     let day = null;
     let list = null;
     for (const e of items) {
@@ -832,11 +806,11 @@ export function momScreens(ctx) {
       if (k !== day) {
         day = k;
         list = h('ul.log-list');
-        root.append(h('h2.log-day', fmtDay(e.at)), list);
+        scroll.append(h('h2.log-day', fmtDay(e.at)), list);
       }
       list.append(h(`li.log-item.log-${e.type}`, h('span.log-time', fmtTime(e.at)), h('span.log-what', describe(e))));
     }
-    root.append(backHome());
+
     return root;
   }
 
@@ -845,8 +819,8 @@ export function momScreens(ctx) {
   }
 
   return {
-    meds, 'meds-all': medsAll, 'pill-check': pillCheck, guide, 'meds-confirm': medsConfirm, 'meds-noted': medsNoted,
-    feeling, 'checkin-sleep': checkinSleep, gad7, 'gad7-done': gad7Done, mytodos: myTodos, 'checkin-body': checkinBody, 'checkin-triggers': checkinTriggers, 'checkin-tried': checkinTried, 'checkin-done': checkinDone,
+    meds, guide,
+    feeling, gad7, 'gad7-done': gad7Done, mytodos: myTodos, 'checkin-body': checkinBody, 'checkin-triggers': checkinTriggers, 'checkin-tried': checkinTried, 'checkin-done': checkinDone,
     help, safety, calmer, lifeline, 'lifeline-noted': lifelineNoted, breathing,
     question, notes, 'note-edit': noteEdit, mylog: myLog, undone,
   };
@@ -874,13 +848,27 @@ export const SLOT_LABELS = { morning: 'Morning', evening: 'Evening', bedtime: 'B
 
 export const SLEEP_CHOICES = [['lt3', 'Less than 3 hours'], ['3to4', '3 to 4 hours'], ['5to6', '5 to 6 hours'], ['7to8', '7 to 8 hours'], ['gt8', 'More than 8 hours'], ['unsure', 'Not sure']];
 export const SLEEP_LABELS = Object.fromEntries(SLEEP_CHOICES);
+// Hours slept, one tap. The ends stand for "2 or less" and "10 or more".
+export const SLEEP_HOURS = [[2, '2 or less'], [3, '3'], [4, '4'], [5, '5'], [6, '6'], [7, '7'], [8, '8'], [9, '9'], [10, '10+']];
+export function sleepText(n) {
+  if (n == null) return '';
+  if (n <= 2) return '2 hours or less';
+  if (n >= 10) return '10 hours or more';
+  return `${n} ${n === 1 ? 'hour' : 'hours'}`;
+}
+export function sleepPart(d) {
+  if (d.sleepHours != null) return `Slept ${sleepText(d.sleepHours)}`;
+  if (d.sleep && SLEEP_LABELS[d.sleep]) return `Slept: ${SLEEP_LABELS[d.sleep].toLowerCase()}`;
+  return null;
+}
+export const waterPart = (d) => (d.water != null ? `Water: ${d.water} ${d.water === 1 ? 'cup' : 'cups'}` : null);
 
 export function describeEntry(e) {
   if (e.type === 'med') return `Took ${e.details.name}${e.details.dose ? ` ${e.details.dose}` : ''}`;
   if (e.type === 'lifeline') return `Lifeline: ${e.details.title}`;
   const d = e.details;
   const parts = [d.level != null ? `Check-in: ${d.level} out of 10` : 'Check-in'];
-  if (d.sleep && SLEEP_LABELS[d.sleep]) parts.push(`Slept: ${SLEEP_LABELS[d.sleep].toLowerCase()}`);
+  for (const p of [sleepPart(d), waterPart(d)]) if (p) parts.push(p);
   if (d.gad7?.score != null) parts.push(`GAD-7: ${d.gad7.score} (${gad7Range(d.gad7.score)})`);
   else if (d.gad7?.answers) parts.push('GAD-7: not finished');
   for (const k of ['body', 'triggers', 'tried']) if (d[k]?.length) parts.push(d[k].join(', '));

@@ -1,9 +1,10 @@
 // AnxietyCoach tablet and phone shell.
-// Principles: one thing per screen, Get help always visible, and every wake starts fresh at home.
+// Principles: one thing per screen, Home and Panic always visible, and every wake starts fresh at home.
 
 import { flushQueue, setTimeZone, h } from './lib.js';
 import { momScreens } from './mom.js';
 import { careScreens } from './care.js';
+import { doctorScreens } from './doctor.js';
 
 const screenEl = document.getElementById('screen');
 const HEARTBEAT_MS = 5 * 60_000;
@@ -48,7 +49,7 @@ async function signedOut() {
 // ---------------- screens ----------------
 const TITLES = {
   meds: 'Take my meds',
-  feeling: "How I'm feeling",
+  feeling: 'Check In',
   question: 'I have a question',
   calmer: 'Help me feel calmer',
 };
@@ -67,6 +68,7 @@ const ctx = { state, show: (...a) => show(...a), leaveCaregiverHome: async () =>
 const SCREENS = {
   ...momScreens(ctx),
   ...careScreens(ctx),
+  ...doctorScreens(ctx),
   pin: renderPin,
   caregiver: renderCaregiver,
   soon: ({ title } = {}) => {
@@ -101,8 +103,10 @@ async function show(name, params = {}) {
   if (seq !== renderSeq) return; // she has already moved on
   screenEl.replaceChildren(node);
   const caregiverish = CAREGIVER_SCREENS.has(name) || name.startsWith('care') || name.startsWith('rec-');
-  document.querySelector('.foot').classList.toggle('hidden', caregiverish || state.me?.kind === 'user');
-  document.getElementById('med-guide').classList.toggle('hidden', caregiverish);
+  document.getElementById('caregiver').classList.toggle('hidden', caregiverish || state.me?.kind === 'user');
+  // Home sits top left everywhere except on the home screens themselves.
+  document.getElementById('home-btn').classList.toggle('invisible', name === 'home' || name === 'carehome');
+  document.body.dataset.screen = name;
   document.getElementById('view-banner').classList.toggle('hidden', !(state.viewAsMom && state.me?.canEdit));
   window.scrollTo(0, 0);
 }
@@ -112,9 +116,7 @@ screenEl.addEventListener('click', (e) => {
   if (go) show(go.dataset.go);
 });
 document.getElementById('get-help').addEventListener('click', () => show('help'));
-document.getElementById('med-guide').addEventListener('click', () => {
-  if (state.current !== 'guide') show('guide', { from: state.current, params: state.currentParams });
-});
+document.getElementById('home-btn').addEventListener('click', () => show('home'));
 document.getElementById('caregiver').addEventListener('click', () => {
   // Signed-in caregivers (Dad's phone, Tony) go straight in; the tablet asks for the PIN.
   if (state.me?.canEdit) { state.viewAsMom = false; show('carehome'); } else show('pin');
@@ -246,6 +248,14 @@ function renderCaregiver() {
         loadHistory(root);
       } else if (action === 'done') {
         show('carehome');
+      } else if (action === 'save-cal' || action === 'clear-cal') {
+        const url = action === 'clear-cal' ? '' : root.querySelector('#cal-input').value;
+        if (action === 'save-cal' && !url.trim()) throw Object.assign(new Error('Paste the address first.'), { slot: 'cal-msg' });
+        const r = await api('/api/settings/calendar', { method: 'PUT', body: { url } });
+        root.querySelector('#cal-input').value = '';
+        loadCalendarState(root);
+        note('cal-msg', r.configured ? `Connected. ${r.upcoming} appointment${r.upcoming === 1 ? '' : 's'} in the next two weeks.` : 'Disconnected.');
+        loadHistory(root);
       } else if (action === 'redflag') {
         const on = e.target.closest('[data-on]').dataset.on === '1';
         await api('/api/settings/redflag-alerts', { method: 'PUT', body: { on } });
@@ -260,14 +270,14 @@ function renderCaregiver() {
         await signedOut();
       }
     } catch (err) {
-      const target = { 'save-greeting': 'greeting-msg', 'pair-code': 'pair-msg' }[action] || 'settings-msg';
+      const target = err.slot || { 'save-greeting': 'greeting-msg', 'pair-code': 'pair-msg', 'save-cal': 'cal-msg', 'clear-cal': 'cal-msg' }[action] || 'settings-msg';
       note(target, err.message, true);
     }
   });
 
   root.querySelector('#idle-input').value = state.idleMinutes;
   loadHistory(root);
-  if (state.me.isAdmin) loadDevices(root);
+  if (state.me.isAdmin) { loadDevices(root); loadCalendarState(root); }
   return frag;
 }
 
@@ -310,6 +320,14 @@ async function loadHistory(root) {
   } catch (err) {
     list.textContent = err.message;
   }
+}
+
+async function loadCalendarState(root) {
+  const el = root.querySelector('[data-slot="cal-state"]');
+  try {
+    const { configured } = await api('/api/settings/calendar');
+    el.textContent = configured ? 'Connected. The address is hidden; paste a new one to replace it.' : 'Not connected.';
+  } catch (err) { el.textContent = err.message; }
 }
 
 async function loadDevices(root) {

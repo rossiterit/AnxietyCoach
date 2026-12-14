@@ -5,6 +5,7 @@ import { ROOT } from './config.js';
 import { getSetting, setSetting, recordChange, nowIso } from './db.js';
 import { registerTools } from './tools.js';
 import { registerRecords } from './records.js';
+import { registerCalendar } from './calendar.js';
 import { telegramNotifier } from './notify.js';
 import {
   hashSecret, verifySecret, newToken, sha256, newPairingCode, verifyTotp,
@@ -335,6 +336,7 @@ export function createApp({ db, config }) {
   // ---- Phase 2: Mom's daily tools ----
   registerTools({ route, db, readJson, sendJson, HttpError, audit, notify: config.notify || telegramNotifier() });
   registerRecords({ route, db, readJson, sendJson, HttpError, audit, filesDir: config.filesDir || path.join(config.dataDir || '.', 'files') });
+  registerCalendar({ route, db, readJson, sendJson, HttpError, ...(config.fetch ? { fetchImpl: config.fetch } : {}) });
 
   // ---------- static files ----------
   function serveFile(res, file, { cache = 'no-cache' } = {}) {

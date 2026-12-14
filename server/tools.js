@@ -449,8 +449,30 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
       tried: textList(body.tried, 20, 60),
       redFlags: textList(body.redFlags, 10, 20).filter((f) => RED_FLAGS[f]),
       ...(Object.hasOwn(SLEEP, body.sleep ?? '') ? { sleep: body.sleep } : {}),
+      ...numberField('sleepHours', body.sleepHours, 0, 24),
+      ...numberField('water', body.water, 0, 40),
       ...readGad7(body.gad7),
     };
+  }
+
+  // Hours slept last night (to the half hour) and cups of water so far today.
+  function numberField(key, v, min, max) {
+    if (v == null || v === '') return {};
+    const n = Math.round(Number(v) * 2) / 2;
+    if (!Number.isFinite(n) || n < min || n > max) throw new HttpError(400, `${key === 'water' ? 'Cups of water' : 'Hours slept'} should be ${min} to ${max}.`);
+    return { [key]: key === 'water' ? Math.round(n) : n };
+  }
+
+  // Today's check-in so far: sleep (entered once a day, then locked), the latest cups of water,
+  // and her last anxiety level, so the next check-in starts from them.
+  function checkinToday(exceptId = null) {
+    const since = new Date(dayStart(Date.now(), homeTimeZone())).toISOString();
+    const rows = all(`SELECT id, at, details_json FROM log_entries WHERE type = 'checkin' AND removed_at IS NULL AND at >= ?
+      AND id IS NOT ? ORDER BY at DESC, id DESC`, since, exceptId);
+    const pick = (k) => { for (const r of rows) { const d = JSON.parse(r.details_json); if (d[k] != null) return d[k]; } return null; };
+    const last = one(`SELECT details_json FROM log_entries WHERE type = 'checkin' AND removed_at IS NULL
+      AND json_extract(details_json, '$.level') IS NOT NULL AND at >= ? ORDER BY at DESC, id DESC LIMIT 1`, nowIso(-24 * 3_600_000));
+    return { sleepHours: pick('sleepHours'), water: pick('water'), level: last ? JSON.parse(last.details_json).level : null };
   }
 
   // GAD-7: seven answers 0-3 (or unanswered), plus the optional "how difficult" question.
@@ -471,6 +493,8 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     const cid = clientId(body.clientId);
     const details = readCheckin(body);
     const existing = one('SELECT * FROM log_entries WHERE client_id = ?', cid);
+    // Sleep is entered once a day: a later check-in can't change what an earlier one saved.
+    if (details.sleepHours != null && checkinToday(existing?.id ?? null).sleepHours != null) delete details.sleepHours;
     let row;
     let newFlags = details.redFlags;
     if (!existing) {
@@ -502,7 +526,10 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     const who = enteredBy(actor);
     const mine = before.entered_by_kind === who.kind && before.entered_by_id === who.id;
     const age = Date.now() - Date.parse(before.created_at);
-    if (!actor.canEdit && (!mine || age > (UNDO_MINUTES + 1) * 60_000)) {
+    // Her own dose from today's pill list can be unchecked all day (the box is a toggle);
+    // anything else she noted can be undone for a couple of minutes.
+    const todaysDose = before.type === 'med' && Date.parse(before.at) >= pillDayStart(Date.now(), homeTimeZone());
+    if (!actor.canEdit && (!mine || (!todaysDose && age > (UNDO_MINUTES + 1) * 60_000))) {
       throw new HttpError(403, 'Dad or Tony can fix this one.');
     }
     if (before.removed_at) return sendJson(res, 200, { ok: true });
@@ -522,7 +549,8 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     for (const before of rows) {
       const mine = before.entered_by_kind === who.kind && before.entered_by_id === who.id;
       const age = Date.now() - Date.parse(before.created_at);
-      if (!actor.canEdit && (!mine || age > (UNDO_MINUTES + 1) * 60_000)) throw new HttpError(403, 'Dad or Tony can fix this one.');
+      const todaysDose = before.type === 'med' && Date.parse(before.at) >= pillDayStart(Date.now(), homeTimeZone());
+      if (!actor.canEdit && (!mine || (!todaysDose && age > (UNDO_MINUTES + 1) * 60_000))) throw new HttpError(403, 'Dad or Tony can fix this one.');
     }
     for (const before of rows) {
       run('UPDATE log_entries SET removed_at = ? WHERE id = ?', nowIso(), before.id);
@@ -575,7 +603,9 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
       redFlags: Object.entries(RED_FLAGS).map(([key, v]) => ({ key, ...v })),
       redflagAlerts: getSetting(db, 'redflag_alerts', '1') === '1',
       sleepAskedToday: !!one(`SELECT 1 FROM log_entries WHERE type = 'checkin' AND removed_at IS NULL AND at >= ?
-        AND json_extract(details_json, '$.sleep') IS NOT NULL LIMIT 1`, new Date(dayStart(Date.now(), homeTimeZone())).toISOString()),
+        AND (json_extract(details_json, '$.sleep') IS NOT NULL OR json_extract(details_json, '$.sleepHours') IS NOT NULL) LIMIT 1`,
+      new Date(dayStart(Date.now(), homeTimeZone())).toISOString()),
+      today: checkinToday(),
       gad7Due: gad7Due(),
     });
   });
