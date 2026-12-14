@@ -431,3 +431,9 @@ button.link { font: inherit; color: inherit; background: none; border: 0; paddin
 .dr-for { display: block; color: var(--muted); font-size: .7rem; }
 .dr-table td { padding-top: .25rem; padding-bottom: .25rem; }
 .dr-foot { font-size: .68rem; color: var(--muted); margin-top: .3rem; max-width: none; }
+
+/* Caregiver forms: a row of common answers under a box */
+.picks { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .1rem 0 .4rem; }
+.picks .small { width: 100%; }
+.pick { font: inherit; font-size: .85rem; color: var(--ink); background: var(--card); border: 2px solid var(--line); border-radius: 999px; padding: .35rem .9rem; min-height: 2.6rem; cursor: pointer; }
+.pick[aria-pressed="true"] { background: var(--ac-slate); border-color: var(--ac-slate); color: var(--lift); }

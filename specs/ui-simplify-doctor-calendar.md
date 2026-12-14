@@ -48,3 +48,9 @@ Requested by Tony, 12-13. Readings chosen where the ask was open are marked *(re
   - As-needed medicines: **Yes** unless a dose came sooner than the plan allows ("No, 1 early").
   - Always a link ("2 missed", "Details", "When taken") to a page for that medicine: each day in the range, the time each scheduled dose was taken or **Missed**, and any extra doses. As-needed medicines list each dose and whether it was sooner than the plan.
 - The "For" column moved under the medicine name and "Last taken" was dropped (the detail page shows every time) so the page still fits.
+
+## Round 3 (Tony, 12-13): simpler caregiver forms
+- Boxes that usually take one of a few answers show a row of **tap-to-fill choices** under the label ("Tap one, or type your own"). Typing still works. Chips were chosen over dropdown suggestions because they're visible and work the same on Dad's phone and in the tablet's kiosk browser.
+  - Add a medicine: Name (stopped medicines, to start one again), Dose, What it is for (in use plus common), When to take it, Prescribed by (her doctors from Phone numbers plus prescribers in use), Counted in.
+  - To-do (new item), insurance and record upload labels, medical history entries (new), phone number notes.
+- Add a medicine no longer asks "At most this many times a day" or "At least this many hours apart", or shows the "If Mom picks it sooner…" note. Plans already saved (alprazolam's 6 hours) stay in force; the form simply doesn't send them, and the server keeps fields it isn't sent.
