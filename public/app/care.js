@@ -118,11 +118,49 @@ export function careScreens(ctx) {
   const FLAG_LABELS = { chest_pain: 'chest pain', breathing: 'trouble breathing', confused: 'confused', fall: 'a fall', self_harm: 'thoughts of harming herself' };
   const flagLabel = (k) => FLAG_LABELS[k] || k;
 
-  // ---------------- log corrections ----------------
-  async function careLog() {
+  // ---------------- log corrections, range, export ----------------
+  // Calendar days in the house's time zone. The range is kept while fixing entries.
+  const todayWall = () => toWall(new Date().toISOString()).slice(0, 10);
+  const plusDays = (day, n) => { const d = new Date(`${day}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  const shortDate = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
+  let logRange = null;
+
+  const TYPE_NAMES = { med: 'Medicine', lifeline: 'Lifeline', checkin: 'Check-in' };
+  function toCsv(items) {
+    // Excel-safe: quote every cell, and keep a leading = + - @ from being read as a formula.
+    const cell = (v) => { let t = v == null ? '' : String(v); if (/^[=+\-@]/.test(t)) t = `'${t}`; return `"${t.replace(/"/g, '""')}"`; };
+    const rows = [['Date', 'Time', 'Type', 'What', 'Anxiety (0-10)', 'Noted by']];
+    for (const e of [...items].reverse()) {
+      if (e.removedAt) continue;
+      const wall = toWall(e.at);
+      rows.push([wall.slice(0, 10), fmtTime(e.at), TYPE_NAMES[e.type] || e.type, describeEntry(e), e.type === 'checkin' ? e.details.level : '', e.enteredBy]);
+    }
+    return '\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+  }
+
+  async function careLog(params = {}) {
+    const today = todayWall();
+    const range = params.from ? { from: params.from, to: params.to || today } : logRange || { from: plusDays(today, -29), to: today };
+    if (range.from > range.to) [range.from, range.to] = [range.to, range.from];
+    logRange = range;
     const root = page(h('h1', 'Log'), h('p.muted', 'Loading…'));
-    const { items } = await api('/api/log?days=30&removed=1');
-    root.replaceChildren(h('h1', 'Log'), h('p.lead', 'The last 30 days. Tap an entry to fix its time or remove it.'));
+    const since = fromWall(`${range.from}T00:00`);
+    const until = fromWall(`${plusDays(range.to, 1)}T00:00`);
+    const { items } = await api(`/api/log?removed=1&since=${encodeURIComponent(since)}&until=${encodeURIComponent(until)}`);
+    const rangeText = range.from === range.to ? shortDate(range.from) : `${shortDate(range.from)} to ${shortDate(range.to)}`;
+
+    const fromIn = h('input.dr-date', { type: 'date', value: range.from, max: today, 'aria-label': 'From' });
+    const toIn = h('input.dr-date', { type: 'date', value: range.to, max: today, 'aria-label': 'To' });
+    const apply = () => { if (fromIn.value && toIn.value) show('care-log', { from: fromIn.value, to: toIn.value }); };
+    fromIn.addEventListener('change', apply);
+    toIn.addEventListener('change', apply);
+    const quick = (n, label) => h('button.btn.btn-secondary.small', { type: 'button', onclick: () => show('care-log', { from: plusDays(today, -(n - 1)), to: today }) }, label);
+
+    root.replaceChildren(h('h1', 'Log'),
+      h('div.dr-range', h('span', 'From'), fromIn, h('span', 'to'), toIn, quick(7, '7 days'), quick(30, '30 days'), quick(90, '90 days')),
+      h('p.lead', 'Tap an entry to fix its time or remove it.'));
+    if (state.me.kind === 'user') root.append(await exportPanel(items, range, rangeText));
+
     let day = null; let list = null;
     for (const e of items) {
       const k = dayKey(e.at);
@@ -132,9 +170,45 @@ export function careScreens(ctx) {
       line.append(h('span.log-by', `noted by ${e.enteredBy}`));
       list.append(h('li.log-row', h('button.log-open', { type: 'button', onclick: () => show('care-log-entry', { entry: e }) }, line)));
     }
-    if (!items.length) root.append(h('p.lead', 'Nothing in the last 30 days.'));
+    if (!items.length) root.append(h('p.lead', `Nothing logged ${range.from === range.to ? 'that day' : 'in those days'}.`));
+    if (items.length >= 5000) root.append(h('p.muted.small', 'Showing the newest 5,000 entries. Pick fewer days to see the rest.'));
     root.append(toCare());
     return root;
+  }
+
+  // Download or email the shown days as a spreadsheet (CSV). Only on Dad's phone or Tony's sign-in.
+  async function exportPanel(items, range, rangeText) {
+    const kept = items.filter((e) => !e.removedAt);
+    const filename = `Log ${range.from}${range.to !== range.from ? ` to ${range.to}` : ''}.csv`;
+    const status = h('p.note.hidden', { role: 'status' });
+    const say = (text, warn = false) => { status.textContent = text; status.classList.toggle('warn', warn); status.classList.remove('hidden'); };
+    const mail = await api('/api/log/email').catch(() => ({ ready: false, to: '' }));
+    const to = h('input.email-to', { id: 'log-email-to', type: 'text', inputMode: 'email', value: mail.to || '', maxLength: 400, autocomplete: 'off', 'aria-label': 'Email to' });
+    const download = () => {
+      const url = URL.createObjectURL(new Blob([toCsv(items)], { type: 'text/csv;charset=utf-8' }));
+      const a = h('a', { href: url, download: filename });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      say(`Downloaded ${filename}.`);
+    };
+    const send = async (ev) => {
+      const b = ev.currentTarget;
+      b.disabled = true;
+      say('Sending…');
+      try {
+        const r = await api('/api/log/email', { method: 'POST', body: { to: to.value, csv: toCsv(items), filename, range: rangeText } });
+        to.value = r.to.join(', ');
+        say(`Sent to ${r.to.join(', ')}.`);
+      } catch (x) { say(x.message, true); } finally { b.disabled = false; }
+    };
+    return h('details.card.panel.log-export', { dataset: { ac: 'ac-slate' } },
+      h('summary', 'Download or email these days'),
+      h('p.muted', `${kept.length} ${kept.length === 1 ? 'entry' : 'entries'}, ${rangeText}. Opens in Excel, Numbers, or Google Sheets.`),
+      h('div.row.wrap-row', btn('Download', download, 'btn-secondary')),
+      h('label', { for: 'log-email-to' }, 'Email it to (separate addresses with commas)'),
+      h('div.row.wrap-row.email-row', to, mail.ready ? btn('Email it', send, 'btn-primary') : null),
+      mail.ready ? null : h('p.muted.small', "Email isn't set up on the server yet. Download works now."),
+      status);
   }
 
   function careLogEntry({ entry: e }) {

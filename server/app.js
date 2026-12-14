@@ -7,6 +7,7 @@ import { registerTools } from './tools.js';
 import { registerRecords } from './records.js';
 import { registerCalendar } from './calendar.js';
 import { telegramNotifier } from './notify.js';
+import { resendMailer } from './mail.js';
 import {
   hashSecret, verifySecret, newToken, sha256, newPairingCode, verifyTotp,
   isLockedOut, recordFailure, clearFailures,
@@ -21,6 +22,7 @@ export const DEFAULTS = {
   greeting: 'Take your time. Everything here is for you.',
   idle_reset_minutes: '10',
   home_timezone: 'America/New_York',
+  log_email_to: 'drossiter333@gmail.com', // "Email the log" fills this in; the last addresses used replace it
   mom_name: 'Andrea', // used in the home greeting and a few warm spots; caregivers can change it
 };
 
@@ -350,6 +352,39 @@ export function createApp({ db, config }) {
   registerTools({ route, db, readJson, sendJson, HttpError, audit, notify: config.notify || telegramNotifier() });
   registerRecords({ route, db, readJson, sendJson, HttpError, audit, filesDir: config.filesDir || path.join(config.dataDir || '.', 'files') });
   registerCalendar({ route, db, readJson, sendJson, HttpError, ...(config.fetch ? { fetchImpl: config.fetch } : {}) });
+
+  // ---- Email the log (caregiver Log page). Signed-in caregivers only, never the tablet. ----
+  const mailer = config.mailer || resendMailer();
+  const EMAIL_RE = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
+  route('GET', '/api/log/email', 'records', (req, res) => {
+    sendJson(res, 200, { ready: mailer.ready, to: getSetting(db, 'log_email_to', DEFAULTS.log_email_to) });
+  });
+  route('POST', '/api/log/email', 'records', async (req, res, actor) => {
+    const { to, csv, filename, range } = await readJson(req, { max: 3 * 1024 * 1024 });
+    const list = [...new Set((Array.isArray(to) ? to : String(to || '').split(/[\s,;]+/)).map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
+    if (!list.length) throw new HttpError(400, 'Add at least one email address.');
+    if (list.length > 5) throw new HttpError(400, 'Five addresses at most.');
+    const bad = list.find((x) => !EMAIL_RE.test(x) || x.length > 120);
+    if (bad) throw new HttpError(400, `"${bad}" doesn't look like an email address.`);
+    if (typeof csv !== 'string' || !csv.length) throw new HttpError(400, 'Nothing to send.');
+    if (!mailer.ready) throw new HttpError(503, 'Email is not set up on the server yet. Use Download for now.');
+    const name = /^[\w .-]{1,80}\.csv$/.test(String(filename || '')) ? filename : 'log.csv';
+    const rangeText = String(range || '').slice(0, 80);
+    try {
+      await mailer.send({
+        to: list,
+        subject: `Log${rangeText ? `, ${rangeText}` : ''}`,
+        text: `The log${rangeText ? ` for ${rangeText}` : ''} is attached (${name}). It opens in Excel, Numbers, or Google Sheets.\n\nSent by ${actor.name} from the care app.`,
+        attachments: [{ filename: name, content: csv }],
+      });
+    } catch (err) {
+      console.error(`log email: ${err.message}`);
+      throw new HttpError(502, "The email didn't go out. Try again in a minute, or use Download.");
+    }
+    if (list.join(', ') !== getSetting(db, 'log_email_to', DEFAULTS.log_email_to)) setSetting(db, actor, 'log_email_to', list.join(', '));
+    audit(actor, { entity: 'export', action: 'email-log', after: { to: list, range: rangeText, file: name } });
+    sendJson(res, 200, { ok: true, to: list });
+  });
 
   // ---------- static files ----------
   function serveFile(res, file, { cache = 'no-cache' } = {}) {

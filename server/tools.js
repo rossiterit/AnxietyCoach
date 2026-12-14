@@ -357,8 +357,18 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
   route('GET', '/api/log', 'any', (req, res, actor, url) => {
     const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 7, 1), 366);
     const withRemoved = actor.canEdit && url.searchParams.get('removed') === '1';
-    const rows = all(`SELECT * FROM log_entries WHERE at >= ? ${withRemoved ? '' : 'AND removed_at IS NULL'}
-      ORDER BY at DESC, id DESC LIMIT 1000`, nowIso(-days * 86_400_000));
+    // Caregivers can pick a range (the Log page's From/To): instants, end exclusive, up to two years.
+    const iso = (k) => { const v = url.searchParams.get(k); const t = v ? Date.parse(v) : NaN; return Number.isFinite(t) ? new Date(t).toISOString() : null; };
+    let since = nowIso(-days * 86_400_000);
+    let until = null;
+    if (actor.canEdit && iso('since')) {
+      since = iso('since');
+      until = iso('until');
+      if (until && Date.parse(until) <= Date.parse(since)) throw new HttpError(400, 'The end needs to be after the start.');
+      if (Date.parse(until || nowIso()) - Date.parse(since) > 731 * 86_400_000) throw new HttpError(400, 'Choose two years or less.');
+    }
+    const rows = all(`SELECT * FROM log_entries WHERE at >= ? ${until ? 'AND at < ?' : ''} ${withRemoved ? '' : 'AND removed_at IS NULL'}
+      ORDER BY at DESC, id DESC LIMIT 5000`, ...(until ? [since, until] : [since]));
     sendJson(res, 200, { items: rows.map(logRow), undoMinutes: UNDO_MINUTES });
   });
 

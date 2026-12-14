@@ -64,3 +64,8 @@ Requested by Tony, 12-13. Readings chosen where the ask was open are marked *(re
 - Under "Good evening, Andrea", Mom sees a short calming quote with who said it ("— Emily Dickinson, poet"). It changes each time she comes back to the home screen, in a shuffled order that doesn't repeat until all have shown (kept on the tablet).
 - 13 quotes in public/app/quotes.js, about peace, calm, breath and patience. Only accurately attributed lines; doubtful internet attributions (many "Rumi" / "Lao Tzu" lines) are left out.
 - The caregiver Welcome message is now optional: if the family writes one, it joins the rotation (no attribution line). The built-in default message is not shown.
+
+## Round 7 (Tony, 12-14): Log page timeframe and export
+- Caregiver Log page: From/To dates plus 7, 30 and 90 day buttons (default the last 30 days). The range is kept while fixing entries.
+- "Download or email these days" (folded away so the log stays on screen): **Download** saves a CSV (Date, Time, Type, What, Anxiety 0-10, Noted by; removed entries left out). **Email it** sends the same file to up to 5 addresses, default drossiter333@gmail.com; the last addresses used become the default. Only on a signed-in phone or computer (Dad, Tony), never the tablet.
+- Email goes through Resend (DigitalOcean blocks SMTP). Key in /etc/anxietycoach/mail.env; steps in deploy/SETUP.md section 11. Each send is recorded in the change history (who, to whom, which days).
