@@ -237,6 +237,16 @@ const MIGRATIONS = [
   ALTER TABLE medications ADD COLUMN slots TEXT NOT NULL DEFAULT '';
   ALTER TABLE medications ADD COLUMN care_note TEXT NOT NULL DEFAULT '';
   `,
+  // Balance moves back to her phone (Tony, 12-13): the tablet shows the steps and logs a session.
+  `
+  UPDATE lifelines SET app_package = '', app_label = '' WHERE app_package = 'com.elevatelabs.geonosis';
+  -- Only rewrite the text if nobody has edited it since it moved to the tablet.
+  UPDATE lifelines SET
+    summary = 'Do one of your meditations on your phone.',
+    steps_json = '["Pick up your phone.","Open the Balance app.","Choose a meditation you like.","Press play, and let it guide you.","When you are done, tap “I did this” below so it goes in your log."]'
+    WHERE title = 'A Balance meditation'
+      AND steps_json = '["Tap Open Balance below.","Choose a meditation you like.","Press play, and let it guide you.","When you are done, press the Home button at the bottom of the tablet to come back here."]';
+  `,
 ];
 
 export function openDb(dataDir) {

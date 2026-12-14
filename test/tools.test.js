@@ -257,12 +257,13 @@ test('home tells the app which time zone to show', async () => {
   assert.equal((await tablet('/api/home')).json.timeZone, 'America/New_York');
 });
 
-test('the Balance lifeline opens the Balance app on the tablet; caregivers can set an app', async () => {
+test('Balance is back on her phone: the lifeline shows phone steps and opens nothing; caregivers can still set an app', async () => {
   // A fresh database (the shared one had Balance edited by an earlier test).
   const fresh = openMemoryDb().prepare("SELECT * FROM lifelines WHERE title = 'A Balance meditation'").get();
-  assert.equal(fresh.app_package, 'com.elevatelabs.geonosis');
-  assert.equal(fresh.app_label, 'Balance');
-  assert.match(fresh.steps_json, /Open Balance/);
+  assert.equal(fresh.app_package, '');
+  assert.equal(fresh.app_label, '');
+  assert.match(fresh.steps_json, /Open the Balance app/);
+  assert.match(fresh.steps_json, /I did this/);
   const lead = await dad('/api/lifelines', { method: 'POST', body: { title: 'Music', kind: 'steps', steps: ['Listen'], appLabel: 'Spotify', appPackage: 'com.spotify.music' } });
   assert.equal(lead.status, 200);
   assert.equal(lead.json.item.appPackage, 'com.spotify.music');
