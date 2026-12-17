@@ -5,19 +5,33 @@ const QUEUE_KEY = 'ac-queue';
 
 export class Offline extends Error {}
 
-export async function api(path, { method = 'GET', body } = {}) {
+// Every request gives up after a while. On a WiFi that is connected but not getting through,
+// a request can otherwise hang for minutes, and every button that loads something looks dead.
+export const API_TIMEOUT_MS = 10_000;
+
+export function timeoutSignal(ms) {
+  if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) return AbortSignal.timeout(ms);
+  const c = new AbortController();
+  setTimeout(() => c.abort(), ms);
+  return c.signal;
+}
+
+export async function api(path, { method = 'GET', body, timeoutMs = API_TIMEOUT_MS } = {}) {
   let res;
+  let data;
   try {
+    const signal = timeoutSignal(timeoutMs);
     res = await fetch(path, {
       method,
       headers: body ? { 'Content-Type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
       cache: 'no-store',
+      signal,
     });
+    data = await res.json().catch(() => ({}));
   } catch {
     throw new Offline('The tablet is offline right now.');
   }
-  const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { status: res.status, data });
   return data;
 }

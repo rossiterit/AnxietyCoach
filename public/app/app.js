@@ -1,7 +1,7 @@
 // AnxietyCoach tablet and phone shell.
 // Principles: one thing per screen, Home and Panic always visible, and every wake starts fresh at home.
 
-import { flushQueue, setTimeZone, h } from './lib.js';
+import { flushQueue, setTimeZone, h, timeoutSignal, API_TIMEOUT_MS } from './lib.js';
 import { momScreens } from './mom.js';
 import { careScreens } from './care.js';
 import { nextQuote } from './quotes.js';
@@ -22,13 +22,21 @@ const state = {
 };
 
 // ---------------- API ----------------
+// Gives up after API_TIMEOUT_MS, like lib.js's api, so a stuck WiFi can't freeze the PIN pad,
+// the return to home, or the update check.
 async function api(path, { method = 'GET', body } = {}) {
-  const res = await fetch(path, {
-    method,
-    headers: body ? { 'Content-Type': 'application/json' } : {},
-    body: body ? JSON.stringify(body) : undefined,
-    cache: 'no-store',
-  });
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined,
+      cache: 'no-store',
+      signal: timeoutSignal(API_TIMEOUT_MS),
+    });
+  } catch {
+    throw new Error("The tablet can't reach the internet right now. Try again in a minute.");
+  }
   if (res.status === 401 && path === '/api/me') {
     await signedOut();
     return null;
@@ -93,6 +101,12 @@ async function show(name, params = {}) {
   state.current = name;
   state.currentParams = params;
   let node;
+  // If a screen is still loading after a moment, say so, so a tap never looks ignored.
+  const slow = setTimeout(() => {
+    if (seq !== renderSeq) return;
+    screenEl.replaceChildren(h('section.wrap.page', h('h1', TITLES[name] || ''), h('p.lead.muted', 'One moment…')));
+    document.getElementById('home-btn').classList.remove('invisible');
+  }, 350);
   try {
     if (name === 'home') node = renderHome();
     else if (SCREENS[name]) node = await SCREENS[name](params);
@@ -101,6 +115,7 @@ async function show(name, params = {}) {
     node = h('section.wrap.page', h('h1', 'Sorry'), h('p.lead', err.message || 'Something went wrong.'),
       h('button.btn.btn-primary.back', { type: 'button', onclick: () => show('home') }, 'Back to home'));
   }
+  clearTimeout(slow);
   if (seq !== renderSeq) return; // she has already moved on
   screenEl.replaceChildren(node);
   const caregiverish = CAREGIVER_SCREENS.has(name) || name.startsWith('care') || name.startsWith('rec-');
@@ -414,7 +429,7 @@ async function applyUpdateIfReady() {
   const reg = await navigator.serviceWorker.getRegistration();
   if (!reg) { location.reload(); return true; }
   if (!reg.waiting) {
-    try { await reg.update(); } catch { return false; }
+    try { await Promise.race([reg.update(), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 15000))]); } catch { return false; }
     await waitForInstall(reg);
   }
   if (!reg.waiting) return false; // download not finished; try again next wake
