@@ -35,8 +35,10 @@ self.addEventListener('fetch', (event) => {
   if (OFFLINE_API.includes(url.pathname)) {
     // Network first, cached copy if WiFi is down.
     event.respondWith((async () => {
+      // Give up on a stuck connection after a few seconds and use the saved copy.
+      const timer = new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 6000));
       try {
-        const res = await fetch(req);
+        const res = await Promise.race([fetch(req), timer]);
         if (res.ok) (await caches.open(API_CACHE)).put(req, res.clone());
         return res;
       } catch {
