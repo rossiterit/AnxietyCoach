@@ -21,7 +21,7 @@ npm run dev            # http://localhost:8790
 
 | Path | What |
 | --- | --- |
-| `server/` | Node HTTP server: sign-in, tablet pairing, caregiver PIN, settings, change history; `tools.js` has meds, the log, check-ins, lifelines, notes, and phone numbers |
+| `server/` | Node HTTP server: sign-in, tablet pairing, caregiver mode, settings, change history; `tools.js` has meds, the log, check-ins, lifelines, notes, and phone numbers |
 | `public/open/` | The only pages reachable without signing in: sign-in and tablet pairing |
 | `public/app/` | The app shell (tablet and phone) and its service worker; `mom.js` is Mom's screens, `care.js` the caregiver screens, `lib.js` the offline tap queue and time helpers |
 | `scripts/` | User admin, deploy, backup/restore, health alerts |
@@ -34,13 +34,13 @@ Each deploy changes the build id. The tablet's service worker downloads the new 
 
 ## Who can do what
 
-| | Mom (tablet) | Caregiver PIN on tablet | Dad (phone sign-in) | Tony (sign-in + two-factor) |
+| | Mom (tablet) | Caregiver mode on tablet (no PIN) | Dad (phone sign-in) | Tony (sign-in + two-factor) |
 | --- | --- | --- | --- | --- |
 | Use the app | yes | yes | yes | yes |
 | Note meds, check-ins, lifelines; undo her own tap for 2 minutes | yes | yes | yes | yes |
 | Her notes, questions, and favorite lifelines | yes | yes | yes | yes |
 | Edit meds, lifelines, phone numbers, check-in choices; fix the log; undo from history | | yes | yes | yes |
 | Turn red-flag Telegram messages on or off | | | | yes |
-| Pair or remove tablets, set PIN | | | | yes |
+| Pair or remove tablets | | | | yes |
 
 Every change is recorded in the change history with who made it and when.

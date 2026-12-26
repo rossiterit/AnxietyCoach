@@ -102,7 +102,7 @@ acuser list
 
 The `admin` add walks you through adding the account to your authenticator app. There is no sign-up page.
 
-Then sign in at `https://care.gotkapp.com`, tap **Caregiver**, and set the caregiver PIN.
+Then sign in at `https://care.gotkapp.com`, and tap **Caregiver** to check that it opens.
 
 ## 7. Telegram alerts
 

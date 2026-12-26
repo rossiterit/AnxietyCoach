@@ -71,7 +71,6 @@ async function signIn() {
   const { json: { code } } = await tony('/api/devices/pairing-code', { method: 'POST', body: { name: "Mom's tablet" } });
   tablet = browser();
   assert.equal((await tablet('/api/pair', { method: 'POST', body: { code } })).status, 200);
-  await tony('/api/settings/caregiver-pin', { method: 'PUT', body: { pin: '4821' } });
 }
 
 test('Dad adds meds; Mom sees them but cannot edit them', async () => {
@@ -156,7 +155,7 @@ test('Mom can undo her own tap right away, but not later and not someone else\'s
   assert.equal((await dad(`/api/history/${removal.id}/undo`, { method: 'POST', body: {} })).status, 200);
   const back = (await tablet('/api/log')).json.items.find((e) => e.id === old.id);
   assert.equal(back.at, at);
-  // The tablet without the PIN can't correct the log.
+  // The tablet outside caregiver mode can't correct the log.
   assert.equal((await tablet(`/api/log/${old.id}`, { method: 'DELETE' })).status, 403);
 });
 
@@ -236,7 +235,7 @@ test("Mom's notes and questions are hers to add, edit, mark asked, and remove", 
 
 test('phone numbers: caregivers edit, everyone sees', async () => {
   assert.equal((await tablet('/api/contacts', { method: 'POST', body: { name: 'Dr. Lee', role: 'doctor', phone: '555-0100' } })).status, 403);
-  assert.equal((await tablet('/api/caregiver/pin', { method: 'POST', body: { pin: '4821' } })).status, 200);
+  assert.equal((await tablet('/api/caregiver/open', { method: 'POST', body: {} })).status, 200);
   assert.equal((await tablet('/api/contacts', { method: 'POST', body: { name: 'Dr. Lee', role: 'doctor', phone: '555-0100' } })).status, 200);
   assert.equal((await tablet('/api/contacts', { method: 'POST', body: { name: 'Nobody', role: 'family', phone: '' } })).status, 400);
   await tablet('/api/caregiver/exit', { method: 'POST', body: {} });
@@ -425,9 +424,9 @@ test('to-do list: caregivers keep it; Mom sees and ticks off only shared items',
 });
 
 
-test('Records: only signed-in caregivers, never the tablet (even with the caregiver PIN)', async () => {
+test('Records: only signed-in caregivers, never the tablet (even in caregiver mode)', async () => {
   assert.equal((await tablet('/api/records/files?kind=insurance')).status, 403);
-  await tablet('/api/caregiver/pin', { method: 'POST', body: { pin: '4821' } });
+  await tablet('/api/caregiver/open', { method: 'POST', body: {} });
   assert.equal((await tablet('/api/records/timeline')).status, 403, 'tablet in caregiver mode still refused');
   assert.equal((await tablet('/api/records/questions')).status, 403);
   assert.equal((await dad('/api/records/timeline')).status, 200);
