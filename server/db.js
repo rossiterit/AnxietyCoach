@@ -247,6 +247,11 @@ const MIGRATIONS = [
     WHERE title = 'A Balance meditation'
       AND steps_json = '["Tap Open Balance below.","Choose a meditation you like.","Press play, and let it guide you.","When you are done, press the Home button at the bottom of the tablet to come back here."]';
   `,
+  // Notes written without WiFi carry their own id, so sending one twice saves it once.
+  `
+  ALTER TABLE notes ADD COLUMN client_id TEXT;
+  CREATE UNIQUE INDEX notes_client_id ON notes (client_id);
+  `,
 ];
 
 export function openDb(dataDir) {

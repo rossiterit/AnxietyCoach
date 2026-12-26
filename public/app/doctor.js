@@ -3,7 +3,8 @@
 // been taken, her open questions and notes, the last week of check-ins, and her care team.
 // It never shows caregiver-only notes (the server leaves them out for the tablet, and this page
 // doesn't render them even when a caregiver is signed in).
-import { api, fmtTime, fmtDay, dayKey, hoursText, toWall, h, Offline } from './lib.js';
+import { fmtTime, fmtDay, fmtWhen, dayKey, hoursText, toWall, h, net, Offline } from './lib.js';
+import { read, copySavedAt, NoCopy, COPY_DAYS } from './offline.js';
 import { SLOT_LABELS, sleepText } from './mom.js';
 
 
@@ -12,9 +13,11 @@ export function doctorScreens(ctx) {
   const page = (cls, ...kids) => h(`section.wrap.page.${cls}`, ...kids);
   const loading = () => h('p.lead.muted', 'One moment…');
 
+  // Only extras get a fallback. If the medicines or the log can't load, the page says so; it must
+  // never tell a doctor "none" when the truth is "couldn't load".
   async function load(path, fallback) {
-    try { return await api(path); } catch (err) {
-      if (err instanceof Offline || err.status === 403) return fallback;
+    try { return await read(path); } catch (err) {
+      if (fallback !== undefined && (err instanceof Offline || err instanceof NoCopy)) return fallback;
       throw err;
     }
   }
@@ -66,6 +69,16 @@ export function doctorScreens(ctx) {
     return { slots, days, due, taken, start, pct: due ? Math.round((taken / due) * 100) : null };
   }
 
+  // Without WiFi: when this copy is from, louder once it's more than a day old.
+  function savedNote(savedAt, from) {
+    const old = Date.now() - Date.parse(savedAt) > 86_400_000;
+    const oldest = addDays(pillDay(Date.parse(savedAt)), -COPY_DAYS);
+    return h(`p.note.saved-note${old ? '.warn' : ''}`, { role: 'status' },
+      `No WiFi. Saved copy from ${fmtWhen(savedAt)}, plus taps on this tablet since.`,
+      old ? ' Medicines may have changed; check with the family.' : '',
+      from < oldest ? ` It goes back only to ${dayLabel(oldest)}.` : '');
+  }
+
   async function doctor(params = {}) {
     const today = pillDay(Date.now());
     const to = params.to && params.to <= today ? params.to : today;
@@ -73,9 +86,11 @@ export function doctorScreens(ctx) {
     const root = page('doctor', h('h1', "Doctor's mode"), loading());
     const loadDays = Math.min(daysBetween(from, today) + 2, 366);
     const [meds, notes, log, contacts, cal, todayData] = await Promise.all([
-      load('/api/meds', { items: [] }), load('/api/notes', { items: [] }), load(`/api/log?days=${loadDays}`, { items: [] }),
-      load('/api/contacts', { items: [] }), load('/api/calendar', null), load('/api/meds/today', null),
+      load('/api/meds'), load('/api/notes'), load(`/api/log?days=${loadDays}`),
+      load('/api/contacts'), load('/api/calendar', null), load('/api/meds/today', null),
     ]);
+    const savedAt = [meds, notes, log, contacts].map((d) => d.savedAt).filter(Boolean).sort()[0];
+    const readyAt = !savedAt && net.tablet ? await copySavedAt() : null;
     const windows = todayData?.windows || {};
     const inRange = (e) => { const k = pillDay(Date.parse(e.at)); return k >= from && k <= to; };
     const week = log.items.filter(inRange);
@@ -145,12 +160,14 @@ export function doctorScreens(ctx) {
     root.replaceChildren(
       h('div.title-row.dr-head', h('h1', "Doctor's mode", ctx.momName?.() ? h('span.dr-sub', ` · ${ctx.momName()}`) : null),
         h('div.dr-range', h('span', 'From'), fromIn, h('span', 'to'), toIn, quick(7, '7 days'), quick(30, '30 days'))),
+      savedAt ? savedNote(savedAt, from) : '',
       h('div.dr-grid',
         h('div.card.panel.dr-meds', { dataset: { ac: 'ac-green' } },
           h('h2', 'Current medicines', h('span.muted.dr-sub', ` · ${rangeText}`)),
           meds.items.length ? medTable : h('p', 'No medicines listed.'),
           h('p.dr-foot', 'On plan: Yes at 95% or more of scheduled doses taken; as needed, Yes unless a dose came sooner than the plan allows.',
-            trackingFrom && trackingFrom > from ? ` Logging began ${dayLabel(trackingFrom)}; earlier days aren't counted.` : '')),
+            trackingFrom && trackingFrom > from ? ` Logging began ${dayLabel(trackingFrom)}; earlier days aren't counted.` : '',
+            readyAt ? ` Ready to use without WiFi: copy saved ${fmtWhen(readyAt)}.` : '')),
         h('div.dr-side',
           h('div.card.panel', { dataset: { ac: 'ac-gold' } },
             h('h2', 'Questions for the doctor'),
@@ -176,7 +193,7 @@ export function doctorScreens(ctx) {
     const today = pillDay(Date.now());
     const root = page('doctor', h('h1', m.name), loading());
     const [log, todayData] = await Promise.all([
-      load(`/api/log?days=${Math.min(daysBetween(from, today) + 2, 366)}`, { items: [] }), load('/api/meds/today', null),
+      load(`/api/log?days=${Math.min(daysBetween(from, today) + 2, 366)}`), load('/api/meds/today', null),
     ]);
     const windows = todayData?.windows || {};
     const firstDose = log.items.filter((e) => e.type === 'med').map((e) => e.at).sort()[0];
@@ -208,7 +225,7 @@ export function doctorScreens(ctx) {
             h('td', dayLabel(pillDay(Date.parse(e.at)))), h('td', fmtTime(e.at)),
             h(e.details.early ? 'td.no' : 'td', e.details.early ? 'Sooner than the plan' : 'OK')))))) : null);
     }
-    root.replaceChildren(head, body, h('div.row', back));
+    root.replaceChildren(head, log.savedAt ? savedNote(log.savedAt, from) : '', body, h('div.row', back));
     return root;
   }
 

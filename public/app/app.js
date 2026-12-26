@@ -1,7 +1,8 @@
 // AnxietyCoach tablet and phone shell.
 // Principles: one thing per screen, Home and Panic always visible, and every wake starts fresh at home.
 
-import { flushQueue, setTimeZone, h, timeoutSignal, API_TIMEOUT_MS } from './lib.js';
+import { api as request, setTimeZone, h, Offline } from './lib.js';
+import { read, flushQueue, saveCopy, expireCopy, eraseAll, isOffline, startSync, rememberKind, rememberedKind, setTablet } from './offline.js';
 import { momScreens } from './mom.js';
 import { careScreens } from './care.js';
 import { nextQuote } from './quotes.js';
@@ -9,6 +10,7 @@ import { doctorScreens } from './doctor.js';
 
 const screenEl = document.getElementById('screen');
 const HEARTBEAT_MS = 5 * 60_000;
+const COPY_MS = 15 * 60_000; // how often the offline copy refreshes while the tablet is awake
 
 const state = {
   me: null,            // { kind: 'device' | 'user', name, role, canEdit, isAdmin, build }
@@ -22,36 +24,23 @@ const state = {
 };
 
 // ---------------- API ----------------
-// Gives up after API_TIMEOUT_MS, like lib.js's api, so a stuck WiFi can't freeze the PIN pad,
-// the return to home, or the update check.
-async function api(path, { method = 'GET', body } = {}) {
-  let res;
+async function api(path, opts) {
   try {
-    res = await fetch(path, {
-      method,
-      headers: body ? { 'Content-Type': 'application/json' } : {},
-      body: body ? JSON.stringify(body) : undefined,
-      cache: 'no-store',
-      signal: timeoutSignal(API_TIMEOUT_MS),
-    });
-  } catch {
-    throw new Error("The tablet can't reach the internet right now. Try again in a minute.");
+    return await request(path, opts);
+  } catch (err) {
+    if (err instanceof Offline) throw new Offline("The tablet can't reach the internet right now. Try again in a minute.");
+    if (err.status === 401 && path === '/api/me') { await signedOut(); return null; }
+    throw err;
   }
-  if (res.status === 401 && path === '/api/me') {
-    await signedOut();
-    return null;
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { status: res.status });
-  return data;
 }
 
-// The tablet was revoked or a phone session ended: clear the offline copy and go to sign-in.
+// The tablet was removed or a phone session ended: erase what's kept here and go to sign-in.
 async function signedOut() {
+  if (window.caches) await eraseAll(); // first: unregistering can wait a long time behind a stuck update check
   if ('serviceWorker' in navigator) {
-    for (const reg of await navigator.serviceWorker.getRegistrations()) await reg.unregister();
+    const unregister = navigator.serviceWorker.getRegistrations().then((regs) => Promise.all(regs.map((r) => r.unregister())));
+    await Promise.race([unregister, new Promise((r) => setTimeout(r, 2000))]);
   }
-  if (window.caches) for (const key of await caches.keys()) await caches.delete(key);
   location.replace('/login');
 }
 
@@ -168,7 +157,7 @@ function renderHome() {
 
 async function loadHome() {
   try {
-    homeData = await api('/api/home');
+    homeData = await read('/api/home');
     state.idleMinutes = homeData.idleResetMinutes || 10;
     setTimeZone(homeData.timeZone);
   } catch {
@@ -392,14 +381,15 @@ async function loadDevices(root) {
 
 async function leaveCaregiver() {
   if (state.me?.kind === 'device' && state.me.canEdit) {
-    await api('/api/caregiver/exit', { method: 'POST', body: {} }).catch(() => {});
-    await refreshMe();
+    // Back to Mom's side even if the server can't hear it (the PIN then runs out on its own).
+    state.me = { ...state.me, canEdit: false, isAdmin: false };
+    await api('/api/caregiver/exit', { method: 'POST', body: {}, timeoutMs: 3000 }).catch(() => {});
   }
 }
 
 async function refreshMe() {
   const me = await api('/api/me').catch(() => null);
-  if (me) state.me = me;
+  if (me) { state.me = me; rememberKind(me.kind); }
   return me;
 }
 
@@ -410,16 +400,17 @@ async function freshStart() {
   clearTimeout(state.idleTimer);
   state.viewAsMom = false;
   await leaveCaregiver();
-  flushQueue();
-  if (await applyUpdateIfReady()) return; // the page reloads into the new version
+  await expireCopy();
+  if (!isOffline() && await applyUpdateIfReady()) return; // the page reloads into the new version
   await loadHome();
   show('home');
   armIdle();
+  keepCopy();
 }
 
 async function applyUpdateIfReady() {
   let latest;
-  try { ({ build: latest } = await api('/api/version')); } catch { return false; } // offline: keep this version
+  try { ({ build: latest } = await api('/api/version', { timeoutMs: 3000 })); } catch { return false; } // offline: keep this version
   if (!latest || latest === state.loadedBuild) return false;
 
   if (!('serviceWorker' in navigator) || !navigator.serviceWorker.controller) {
@@ -484,27 +475,46 @@ async function heartbeat() {
   await api('/api/heartbeat', { method: 'POST', body }).catch(() => {});
   flushQueue();
 }
-window.addEventListener('online', () => flushQueue());
+
+// Refresh the offline copy. If the server says this tablet was removed, erase everything.
+async function keepCopy() {
+  if (state.me?.kind !== 'device') { flushQueue(); return; }
+  try { await saveCopy(); } catch (err) { if (err.status === 401) await signedOut(); }
+}
+
+function paintNet() {
+  document.getElementById('net-note').classList.toggle('hidden', !(isOffline() && state.me?.kind === 'device'));
+}
 
 // ---------------- boot ----------------
 async function boot() {
-  const me = await api('/api/me').catch(() => null);
+  const known = rememberedKind();
+  setTablet(known === 'device');
+  await expireCopy().catch(() => {});
+  const me = await api('/api/me', known ? { timeoutMs: 3000 } : {}).catch(() => null);
   if (!me) {
-    // Offline at startup: show home from the cached copy and try again later.
+    // Offline at startup: open Mom's side from the saved copy; keepCopy catches up later.
     state.me = { kind: 'device', canEdit: false, isAdmin: false, name: 'This tablet' };
   } else {
     state.me = me;
+    rememberKind(me.kind);
     if (!state.loadedBuild || state.loadedBuild === '__BUILD__') state.loadedBuild = me.build;
   }
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
   }
+  startSync({
+    changed: paintNet,
+    synced: async () => { if (!me) await refreshMe(); await loadHome(); heartbeat(); keepCopy(); },
+  });
   await loadHome();
-  flushQueue();
   show('home');
+  paintNet();
   armIdle();
   heartbeat();
+  keepCopy();
   setInterval(heartbeat, HEARTBEAT_MS);
+  setInterval(() => { if (document.visibilityState === 'visible') keepCopy(); }, COPY_MS);
 }
 
 boot();

@@ -149,7 +149,9 @@ export function createApp({ db, config }) {
       const device = db.prepare('SELECT * FROM devices WHERE id = ? AND revoked_at IS NULL').get(deviceSession.device_id);
       if (device) {
         const pin = lookupSession(cookies.ac_p, 'pin');
-        const caregiver = !!pin && pin.device_id === device.id;
+        // Mom's screens (and the copy the tablet saves for offline use) ask to be answered as Mom,
+        // so caregiver-only details stay out even while a PIN is open.
+        const caregiver = !!pin && pin.device_id === device.id && req.headers['x-ac-tablet'] !== 'mom';
         return {
           kind: 'device', deviceId: device.id, deviceToken: cookies.ac_d,
           name: caregiver ? `Caregiver on ${device.name}` : device.name,

@@ -1,15 +1,17 @@
 // Mom's screens: meds, the check-in, lifelines, her notes and questions, her log, and Get help.
 // Tone: the app offers, she chooses. Skip and back are always there. No scores, no nagging.
-import { api, tap, undoBatch, undoEntry, newId, fmtTime, fmtDay, fmtWhen, dayKey, hoursText, toWall, h, Offline } from './lib.js';
+import { api, newId, fmtTime, fmtDay, fmtWhen, dayKey, hoursText, toWall, h, Offline } from './lib.js';
+import { read, send, undo, NoCopy, CONTACTS_KEY } from './offline.js';
 
 const UNDO_MS = 2 * 60_000;
 
 export function momScreens(ctx) {
   const { show } = ctx;
 
+  // With no fallback, a screen that can't load says so, rather than showing an empty list.
   async function load(path, fallback) {
-    try { return await api(path); } catch (err) {
-      if (err instanceof Offline) return fallback;
+    try { return await read(path); } catch (err) {
+      if (fallback !== undefined && (err instanceof Offline || err instanceof NoCopy)) return fallback;
       throw err;
     }
   }
@@ -42,8 +44,6 @@ export function momScreens(ctx) {
   // ---------------- today's pills (the checklist) ----------------
   // One tap checks a box and notes the dose; another tap unchecks it and takes it off the log.
   // No in-between screens. The plan (hours apart, times a day) shows as a quiet line, never a stop.
-  const justTaken = new Map(); // `${dayStart}:${medId}:${slot}` -> { at, id, batchId }, so an offline tap still shows
-
   function hourOfPillDay(ms = Date.now()) {
     const [hh, mm] = toWall(new Date(ms).toISOString()).slice(11).split(':').map(Number);
     const h0 = hh + mm / 60;
@@ -76,8 +76,9 @@ export function momScreens(ctx) {
     const root = page(h('h1', "Today's pills"), loading());
     const data = await load('/api/meds/today', null);
     if (!data) { root.replaceChildren(h('h1', "Today's pills"), h('p.lead', "Your medicines couldn't load right now."), backHome()); return root; }
-    const { items, windows, dayStart } = data;
-    root.replaceChildren(h('div.title-row', h('h1', "Today's pills"), h('p.muted', 'Tap a box when you take it. Tap again to undo.')));
+    const { items, windows, savedAt } = data;
+    root.replaceChildren(h('div.title-row', h('h1', "Today's pills"), h('p.muted', 'Tap a box when you take it. Tap again to undo.')),
+      ...(savedAt ? [h('p.note.saved-note', `No WiFi right now. Pills noted on Dad's phone since ${fmtWhen(savedAt)} don't show here.`)] : []));
     if (!items.length) {
       root.append(h('p.lead', 'Your medicines will show here once Dad adds them.'), backHome());
       return root;
@@ -91,9 +92,8 @@ export function momScreens(ctx) {
       sections.append(h(`div.card.panel.pill-section${now ? '.pill-now' : ''}`, { dataset: { ac: now ? 'ac-green' : 'ac-slate' } },
         h('h2', `${SLOT_LABELS[slot]}`, h('span.muted.pill-window', ` · ${windowText(windows[slot])}`)),
         h('div.pill-list', list.map((m) => {
-          const key = `${dayStart}:${m.id}:${slot}`;
-          const entry = justTaken.has(key) ? justTaken.get(key) : filledSlots(m)[slot];
-          return pillRow(m, { slot, key, entry, idle: m.purpose });
+          const entry = filledSlots(m)[slot];
+          return pillRow(m, { slot, entry, idle: m.purpose });
         }))));
     }
     const prn = items.filter((m) => m.slots.includes('prn'));
@@ -101,11 +101,10 @@ export function momScreens(ctx) {
       sections.append(h('div.card.panel.pill-section', { dataset: { ac: 'ac-plum' } },
         h('h2', 'As needed'),
         h('div.pill-list', prn.map((m) => {
-          const key = `${dayStart}:${m.id}:prn`;
           const notes = planNotes(m);
           const next = notes.length ? notes[0].replace(/^Last taken [^.]*\. /, '') : null;
-          const entry = justTaken.has(key) ? justTaken.get(key) : recentDose(m);
-          return pillRow(m, { key, entry, idle: next || (m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : m.purpose) });
+          const entry = recentDose(m);
+          return pillRow(m, { entry, idle: next || (m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : m.purpose) });
         }))));
     }
     const other = items.filter((m) => !m.slots.length);
@@ -113,9 +112,8 @@ export function momScreens(ctx) {
       sections.append(h('div.card.panel.pill-section', { dataset: { ac: 'ac-slate' } },
         h('h2', 'Other medicines'),
         h('div.pill-list', other.map((m) => {
-          const key = `${dayStart}:${m.id}:other`;
-          const entry = justTaken.has(key) ? justTaken.get(key) : recentDose(m);
-          return pillRow(m, { key, entry, idle: m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : m.purpose });
+          const entry = recentDose(m);
+          return pillRow(m, { entry, idle: m.lastTaken ? `Last taken ${fmtWhen(m.lastTaken)}` : m.purpose });
         }))));
     }
     // On the tablet in landscape the groups sit in two columns, split so both are about as tall.
@@ -133,7 +131,7 @@ export function momScreens(ctx) {
     return root;
   }
 
-  function pillRow(m, { slot, key, entry, idle }) {
+  function pillRow(m, { slot, entry, idle }) {
     const sub = h('span.med-line');
     const msg = h('span.pill-msg.hidden', { role: 'status' });
     const b = h('button.card.med.pill-row', { type: 'button', dataset: { ac: 'ac-green' } },
@@ -154,26 +152,21 @@ export function momScreens(ctx) {
       const was = entry;
       try {
         if (!was) {
-          // Check it: show it right away, then note it (queued if the tablet is offline).
+          // Check it: show it right away, then note it (it waits on the tablet if there's no WiFi).
           const batchId = newId('b');
-          entry = { at: new Date().toISOString(), batchId };
-          justTaken.set(key, entry);
+          entry = { at: new Date().toISOString(), clientId: `${batchId}:${m.id}` };
           paint();
-          const r = await tap('/api/log/meds', { batchId, medIds: [m.id], ...(slot ? { slot } : {}) });
-          entry.id = r.items?.[0]?.id;
+          await send('/api/log/meds', { batchId, medIds: [m.id], at: entry.at, ...(slot ? { slot } : {}) });
         } else {
           // Uncheck it: take that dose off the log.
           entry = null;
-          justTaken.set(key, null);
           paint();
-          if (was.id) await api(`/api/log/${was.id}/undo`, { method: 'POST', body: {} });
-          else if (was.batchId) await undoBatch(was.batchId);
+          await undo(was.clientId);
         }
       } catch (err) {
         entry = was;
-        justTaken.set(key, was);
         paint();
-        say(err instanceof Offline ? "The tablet is offline, so that couldn't change yet." : err.message);
+        say(err.message);
       } finally {
         busy = false;
       }
@@ -187,7 +180,7 @@ export function momScreens(ctx) {
   // ---------------- the "?" medicine guide (read-only, never caregiver notes) ----------------
   async function guide({ from, params, only } = {}) {
     const root = page(h('h1', 'My medicines'), loading());
-    const all = (await load('/api/meds', { items: [] })).items;
+    const all = (await load('/api/meds')).items;
     const one = only != null ? all.filter((m) => m.id === only) : [];
     const items = one.length ? one : all;
     const data = await load('/api/meds/today', null);
@@ -243,8 +236,8 @@ export function momScreens(ctx) {
 
   async function save(ci) {
     const { clientId, level, body, triggers, triggerNote, tried, redFlags, sleepHours, water, gad7 } = ci;
-    if (level == null && !body.length && !triggers.length && !tried.length && !redFlags.length && !triggerNote && sleepHours == null && water == null && !gad7) return;
-    await tap('/api/log/checkin', { clientId, level, body, triggers, triggerNote, tried, redFlags, sleepHours, water, gad7, at: ci.at });
+    if (level == null && !body.length && !triggers.length && !tried.length && !redFlags.length && !triggerNote && sleepHours == null && water == null && !gad7) return null;
+    return send('/api/log/checkin', { clientId, level, body, triggers, triggerNote, tried, redFlags, sleepHours, water, gad7, at: ci.at });
   }
 
   // The bottom bar on every check-in page: big Back and Next, with "Done for now" between.
@@ -259,7 +252,7 @@ export function momScreens(ctx) {
   function gad7({ ci, i = 0 }) {
     ci.gad7 ||= { answers: Array(7).fill(null), difficulty: null };
     const g = ci.gad7;
-    const finish = async () => { await save(ci).catch(() => {}); show('gad7-done', { ci }); };
+    const finish = async () => { save(ci).catch(() => {}); show('gad7-done', { ci }); };
     if (i === 7) {
       // The scale's last question is only asked if any problem was checked.
       if (!g.answers.some((a) => a > 0)) return gad7Done({ ci });
@@ -273,7 +266,7 @@ export function momScreens(ctx) {
         stepNav({ back: () => show('gad7', { ci, i: 6 }), next: finish, nextLabel: 'Skip' }),
       );
     }
-    const next = async () => { await save(ci).catch(() => {}); show('gad7', { ci, i: i + 1 }); };
+    const next = async () => { save(ci).catch(() => {}); show('gad7', { ci, i: i + 1 }); };
     return page(
       h('p.muted', `${GAD7_INTRO} (${i + 1} of 7)`),
       h('h1.gad7-q', GAD7_ITEMS[i]),
@@ -295,7 +288,7 @@ export function momScreens(ctx) {
 
   // Save as she goes, then move. Back and Next both keep what she tapped.
   function stepButtons(ci, back, next) {
-    const go = (fn) => async () => { await save(ci).catch(() => {}); fn(); };
+    const go = (fn) => async () => { save(ci).catch(() => {}); fn(); };
     return stepNav({ back: go(back), next: go(next), done: go(() => show('home')) });
   }
 
@@ -388,7 +381,7 @@ export function momScreens(ctx) {
     }
     paintWater();
 
-    const leave = (to) => async () => { await save(ci).catch(() => {}); show(to, { ci }); };
+    const leave = (to) => async () => { save(ci).catch(() => {}); show(to, { ci }); };
     return page(
       h('h1', 'How anxious do you feel right now?'),
       h('div.scale', scaleBtns),
@@ -404,9 +397,10 @@ export function momScreens(ctx) {
       cls: '.chip-flag',
       onToggle: async (key, on) => {
         if (!on) return;
-        await save(ci).catch(() => {});
+        // The help step shows at once; the save goes on behind it.
+        const saving = save(ci).catch(() => ({ queued: true }));
         const flag = c.redFlags.find((f) => f.key === key);
-        show('safety', { help: flag?.help || '911', ci });
+        show('safety', { help: flag?.help || '911', ci, saving });
       },
     });
     return page(
@@ -455,7 +449,7 @@ export function momScreens(ctx) {
         h('button.btn.btn-secondary', { type: 'button', onclick: async () => {
           ci.gad7 = { notNow: true };
           if (choicesCache) choicesCache.gad7Due = false;
-          await save(ci).catch(() => {});
+          save(ci).catch(() => {});
           show('checkin-done', { ci });
         } }, 'Not now'))) : null;
     const offers = high
@@ -481,13 +475,12 @@ export function momScreens(ctx) {
 
   // ---------------- Get help ----------------
   // Phone numbers for Panic and the safety steps. Kept on the tablet so Panic never waits on WiFi.
-  const CONTACTS_KEY = 'ac-contacts';
   function savedContacts() {
     try { return JSON.parse(localStorage.getItem(CONTACTS_KEY) || '[]'); } catch { return []; }
   }
-  async function contacts({ timeoutMs } = {}) {
+  async function contacts() {
     try {
-      const { items } = await api('/api/contacts', timeoutMs ? { timeoutMs } : {});
+      const { items } = await api('/api/contacts');
       try { localStorage.setItem(CONTACTS_KEY, JSON.stringify(items)); } catch { /* storage full */ }
       return items;
     } catch (err) {
@@ -542,11 +535,15 @@ export function momScreens(ctx) {
   }
 
   // A red flag in the check-in: the matching step, right away, calmly.
-  async function safety({ help: key, ci }) {
-    const list = await contacts({ timeoutMs: 2500 });
+  function safety({ help: key, ci, saving }) {
+    const list = savedContacts();
+    // The message to Tony can't go out without WiFi, so ask for someone close by.
+    const alone = h('p.note.warn.alone.hidden', { role: 'status' }, 'This tablet has no WiFi, so it can\'t let the family know. Please tell Dad or someone near you right now.');
+    saving?.then((r) => alone.classList.toggle('hidden', !r?.queued));
     return h('section.wrap.page.help',
       h('h1', key === '988' ? 'You deserve support right now' : 'Please get help now'),
       h('div.help-list', helpCard(key, list)),
+      alone,
       h('div.row.wrap-row',
         h('button.btn.btn-primary', { type: 'button', onclick: () => show('help') }, 'See all help options'),
         ci ? h('button.btn.btn-secondary', { type: 'button', onclick: () => show('checkin-body', { ci }) }, 'Back to the check-in') : null,
@@ -557,7 +554,7 @@ export function momScreens(ctx) {
   // ---------------- lifelines ----------------
   async function calmer() {
     const root = page(h('h1', 'Help me feel calmer'), loading());
-    const { items } = await load('/api/lifelines', { items: [] });
+    const { items } = await load('/api/lifelines');
     root.replaceChildren(h('h1', 'Help me feel calmer'), h('p.lead', 'Pick one, if you like. Tap the star to keep a favorite at the top.'));
     root.append(h('div.lifelines', items.map((l) => {
       const star = h('button.star', { type: 'button', 'aria-pressed': String(l.favorite), 'aria-label': l.favorite ? 'Favorite' : 'Make favorite' }, l.favorite ? '★' : '☆');
@@ -566,7 +563,7 @@ export function momScreens(ctx) {
         l.favorite = !l.favorite;
         star.textContent = l.favorite ? '★' : '☆';
         star.setAttribute('aria-pressed', String(l.favorite));
-        await api(`/api/lifelines/${l.id}/favorite`, { method: 'POST', body: { favorite: l.favorite } }).catch(() => {});
+        await send(`/api/lifelines/${l.id}/favorite`, { favorite: l.favorite }).catch(() => {});
       });
       return h('div.card.lifeline', { dataset: { ac: 'ac-plum' } },
         h('button.lifeline-open', { type: 'button', onclick: () => show(l.kind === 'breathing' ? 'breathing' : 'lifeline', { lifeline: l }) },
@@ -584,8 +581,8 @@ export function momScreens(ctx) {
         btn.disabled = true;
         const clientId = newId('l');
         try {
-          const r = await tap('/api/log/lifeline', { clientId, lifelineId: lifeline.id, ...extra });
-          show('lifeline-noted', { lifeline, clientId, entryId: r.item?.id });
+          await send('/api/log/lifeline', { clientId, lifelineId: lifeline.id, ...extra });
+          show('lifeline-noted', { lifeline, clientId });
         } catch (err) {
           btn.disabled = false;
           btn.after(h('p.note.warn', err.message));
@@ -611,14 +608,14 @@ export function momScreens(ctx) {
         }
         btn.disabled = true;
         const clientId = newId('l');
-        const r = await tap('/api/log/lifeline', { clientId, lifelineId: l.id }).catch(() => ({}));
+        await send('/api/log/lifeline', { clientId, lifelineId: l.id }).catch(() => ({}));
         try { fully.startApplication(l.appPackage); } catch { /* handled below */ }
         // If the tablet is still showing us after a few seconds, the app didn't open.
         setTimeout(async () => {
           let stillHere = document.visibilityState === 'visible';
           try { if (fully.isInForeground) stillHere = fully.isInForeground(); } catch { /* keep the guess */ }
           if (!stillHere || !btn.isConnected) return;
-          await undoEntry(r.item?.id, clientId).catch(() => {});
+          await undo(clientId).catch(() => {});
           btn.disabled = false;
           msg.textContent = `${l.appLabel} didn't open. It may not be set up on this tablet yet. Dad or Tony can help.`;
           msg.classList.remove('hidden');
@@ -641,11 +638,11 @@ export function momScreens(ctx) {
     );
   }
 
-  function lifelineNoted({ lifeline: l, clientId, entryId }) {
+  function lifelineNoted({ lifeline: l, clientId }) {
     return noted({
       title: 'Noted',
       lines: [`${l.title}, at ${fmtTime(new Date().toISOString())}.`],
-      onUndo: () => undoEntry(entryId, clientId),
+      onUndo: () => undo(clientId),
       extra: [h('button.btn.btn-secondary', { type: 'button', onclick: () => show('calmer') }, 'More lifelines')],
     });
   }
@@ -707,7 +704,7 @@ export function momScreens(ctx) {
 
   async function notes() {
     const root = page(h('h1', 'My notes and questions'), loading());
-    const { items } = await load('/api/notes', { items: [] });
+    const { items } = await load('/api/notes');
     const questions = items.filter((n) => n.kind === 'question' && !n.askedAt);
     const asked = items.filter((n) => n.kind === 'question' && n.askedAt);
     const mine = items.filter((n) => n.kind === 'note');
@@ -718,7 +715,7 @@ export function momScreens(ctx) {
       n.kind === 'question' ? h('button.btn.btn-secondary.small', {
         type: 'button',
         onclick: async () => {
-          await api(`/api/notes/${n.id}/asked`, { method: 'POST', body: { asked: !n.askedAt } }).catch(() => {});
+          await send(`/api/notes/${n.id}/asked`, { asked: !n.askedAt }).catch(() => {});
           show('notes');
         },
       }, n.askedAt ? 'Not asked yet' : 'Mark as asked') : null);
@@ -749,12 +746,12 @@ export function momScreens(ctx) {
         if (!box.value.trim()) { msg.textContent = 'Write something first, or tap Cancel.'; msg.classList.remove('hidden'); return; }
         save.disabled = true;
         try {
-          if (note) await api(`/api/notes/${note.id}`, { method: 'PUT', body: { text: box.value } });
-          else await api('/api/notes', { method: 'POST', body: { kind: k, text: box.value } });
+          if (note) await send(`/api/notes/${note.id}`, { text: box.value }, { method: 'PUT' });
+          else await send('/api/notes', { clientId: newId('n'), kind: k, text: box.value });
           show('notes');
         } catch (err) {
           save.disabled = false;
-          msg.textContent = err instanceof Offline ? "The tablet is offline, so this couldn't be saved yet. Try again in a little while." : err.message;
+          msg.textContent = err.message;
           msg.classList.remove('hidden');
         }
       },
@@ -763,7 +760,7 @@ export function momScreens(ctx) {
       type: 'button',
       onclick: async () => {
         if (remove.dataset.sure !== '1') { remove.dataset.sure = '1'; remove.textContent = 'Tap again to remove'; return; }
-        await api(`/api/notes/${note.id}`, { method: 'DELETE' }).catch(() => {});
+        await send(`/api/notes/${note.id}`, {}, { method: 'DELETE' }).catch(() => {});
         show('notes');
       },
     }, 'Remove');
@@ -791,7 +788,7 @@ export function momScreens(ctx) {
   // ---------------- her to-do list (only items Dad or Tony shared) ----------------
   async function myTodos() {
     const root = page(h('h1', 'My to-do list'), loading());
-    const { items } = await load('/api/todos', { items: [] });
+    const { items } = await load('/api/todos');
     root.replaceChildren(h('h1', 'My to-do list'));
     if (!items.length) root.append(h('p.lead', 'Nothing here right now.'));
     else root.append(h('p.lead', 'Tap one when it\'s done. Tap again to undo.'));
@@ -802,7 +799,7 @@ export function momScreens(ctx) {
       b.addEventListener('click', async () => {
         const done = b.getAttribute('aria-pressed') !== 'true';
         try {
-          await api(`/api/todos/${t.id}/done`, { method: 'POST', body: { done } });
+          await send(`/api/todos/${t.id}/done`, { done });
           b.setAttribute('aria-pressed', String(done));
         } catch (err) { b.after(h('p.note.warn', err.message)); }
       });
@@ -813,7 +810,7 @@ export function momScreens(ctx) {
 
   async function myLog() {
     const root = page(h('h1', 'My log'), loading());
-    const { items } = await load('/api/log?days=7', { items: [] });
+    const { items } = await load('/api/log?days=7');
     const scroll = h('div.log-scroll');
     root.replaceChildren(h('div.title-row', h('h1', 'My log'), h('p.muted', 'The last 7 days.')), scroll);
     if (!items.length) scroll.append(h('p.lead', 'Nothing noted yet.'));
