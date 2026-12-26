@@ -480,8 +480,20 @@ export function momScreens(ctx) {
   }
 
   // ---------------- Get help ----------------
-  async function contacts() {
-    return (await load('/api/contacts', { items: [] })).items;
+  // Phone numbers for Panic and the safety steps. Kept on the tablet so Panic never waits on WiFi.
+  const CONTACTS_KEY = 'ac-contacts';
+  function savedContacts() {
+    try { return JSON.parse(localStorage.getItem(CONTACTS_KEY) || '[]'); } catch { return []; }
+  }
+  async function contacts({ timeoutMs } = {}) {
+    try {
+      const { items } = await api('/api/contacts', timeoutMs ? { timeoutMs } : {});
+      try { localStorage.setItem(CONTACTS_KEY, JSON.stringify(items)); } catch { /* storage full */ }
+      return items;
+    } catch (err) {
+      if (err instanceof Offline) return savedContacts();
+      throw err;
+    }
   }
 
   function doctorLine(list) {
@@ -510,9 +522,9 @@ export function momScreens(ctx) {
       c.doctor && list.some((x) => x.role === 'doctor') ? h('p.help-phones', doctorLine(list)) : null);
   }
 
-  async function help() {
-    const list = await contacts();
-    return h('section.wrap.page.help',
+  // Panic shows at once, from what the tablet already has, and fills in fresher numbers if WiFi answers.
+  function help() {
+    const build = (list) => [
       h('div.title-row', h('h1', 'Getting help'), h('p.muted', "This tablet can't make calls. Use your phone, or ask Dad.")),
       h('div.help-list', ['911', '988', 'fluids', 'worse'].map((k) => helpCard(k, list))),
       list.length ? h('div.card.people', { dataset: { ac: 'ac-green' } },
@@ -520,12 +532,18 @@ export function momScreens(ctx) {
         h('ul.people-list', list.map((p) => h('li',
           h('span.p-name', p.name, p.note ? h('span.p-note', ` · ${p.note}`) : null),
           h('span.p-phone', p.phone))))) : null,
-    );
+    ];
+    const before = savedContacts();
+    const root = h('section.wrap.page.help', build(before));
+    contacts().then((list) => {
+      if (root.isConnected && JSON.stringify(list) !== JSON.stringify(before)) root.replaceChildren(...build(list).filter(Boolean));
+    }).catch(() => {});
+    return root;
   }
 
   // A red flag in the check-in: the matching step, right away, calmly.
   async function safety({ help: key, ci }) {
-    const list = await contacts();
+    const list = await contacts({ timeoutMs: 2500 });
     return h('section.wrap.page.help',
       h('h1', key === '988' ? 'You deserve support right now' : 'Please get help now'),
       h('div.help-list', helpCard(key, list)),
