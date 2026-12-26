@@ -3,7 +3,8 @@
 import { getSetting, setSetting, nowIso } from './db.js';
 
 export const UNDO_MINUTES = 2;          // how long Mom can undo her own tap
-const BACKDATE_HOURS = 48;              // offline taps may arrive this late
+const BACKDATE_HOURS = 30 * 24;              // offline taps may arrive this late
+const LATE_MINUTES = 5;                 // a red flag that arrives later than this is marked late
 const CHECKIN_UPDATE_MINUTES = 60;      // a check-in can keep filling in for this long
 
 // Red flags are fixed: they can't be edited away. Each opens one Get help card.
@@ -121,7 +122,7 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
 
   function logRow(r) {
     return {
-      id: r.id, type: r.type, at: r.at, createdAt: r.created_at, refId: r.ref_id,
+      id: r.id, clientId: r.client_id, type: r.type, at: r.at, createdAt: r.created_at, refId: r.ref_id,
       details: JSON.parse(r.details_json), enteredBy: r.entered_by_name, enteredByKind: r.entered_by_kind,
       enteredById: r.entered_by_id, removedAt: r.removed_at,
     };
@@ -482,10 +483,13 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
 
   // Today's check-in so far: sleep (entered once a day, then locked), the latest cups of water,
   // and her last anxiety level, so the next check-in starts from them.
-  function checkinToday(exceptId = null) {
-    const since = new Date(dayStart(Date.now(), homeTimeZone())).toISOString();
-    const rows = all(`SELECT id, at, details_json FROM log_entries WHERE type = 'checkin' AND removed_at IS NULL AND at >= ?
-      AND id IS NOT ? ORDER BY at DESC, id DESC`, since, exceptId);
+  // An offline check-in can arrive on a later day, so "today" is the day it was made.
+  function checkinToday(exceptId = null, atMs = Date.now()) {
+    const start = dayStart(atMs, homeTimeZone());
+    const since = new Date(start).toISOString();
+    const until = new Date(dayStart(start + 30 * 3_600_000, homeTimeZone())).toISOString();
+    const rows = all(`SELECT id, at, details_json FROM log_entries WHERE type = 'checkin' AND removed_at IS NULL AND at >= ? AND at < ?
+      AND id IS NOT ? ORDER BY at DESC, id DESC`, since, until, exceptId);
     const pick = (k) => { for (const r of rows) { const d = JSON.parse(r.details_json); if (d[k] != null) return d[k]; } return null; };
     const last = one(`SELECT details_json FROM log_entries WHERE type = 'checkin' AND removed_at IS NULL
       AND json_extract(details_json, '$.level') IS NOT NULL AND at >= ? ORDER BY at DESC, id DESC LIMIT 1`, nowIso(-24 * 3_600_000));
@@ -511,7 +515,7 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     const details = readCheckin(body);
     const existing = one('SELECT * FROM log_entries WHERE client_id = ?', cid);
     // Sleep is entered once a day: a later check-in can't change what an earlier one saved.
-    if (details.sleepHours != null && checkinToday(existing?.id ?? null).sleepHours != null) delete details.sleepHours;
+    if (details.sleepHours != null && checkinToday(existing?.id ?? null, Date.parse(existing?.at ?? tapTime(body.at))).sleepHours != null) delete details.sleepHours;
     let row;
     let newFlags = details.redFlags;
     if (!existing) {
@@ -519,7 +523,7 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     } else {
       const who = enteredBy(actor);
       const sameAuthor = existing.entered_by_kind === who.kind && existing.entered_by_id === who.id;
-      const fresh = Date.now() - Date.parse(existing.created_at) < CHECKIN_UPDATE_MINUTES * 60_000;
+      const fresh = Date.parse(tapTime(body.tappedAt)) - Date.parse(existing.created_at) < CHECKIN_UPDATE_MINUTES * 60_000;
       if (existing.type !== 'checkin' || !sameAuthor || !fresh) throw new HttpError(409, 'That check-in is already saved.');
       const prev = JSON.parse(existing.details_json);
       // Red flags are never dropped once tapped, so the safety record stays.
@@ -532,7 +536,10 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     if (newFlags.length && getSetting(db, 'redflag_alerts', '1') === '1') {
       const when = new Date(row.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: homeTimeZone() });
       const what = newFlags.map((f) => RED_FLAGS[f].label.toLowerCase()).join(', ');
-      notify(`Mom's check-in at ${when}: she tapped ${what}. The app showed her the ${newFlags.some((f) => RED_FLAGS[f].help === '911') ? '911' : '988'} step.`);
+      const tapped = Date.parse(tapTime(body.tappedAt));
+      const late = Date.now() - tapped > LATE_MINUTES * 60_000;
+      const day = new Date(row.at).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: homeTimeZone() });
+      notify(`${late ? "LATE, the tablet had no WiFi until now. " : ''}Mom's check-in ${late ? `on ${day} ` : ''}at ${when}: she tapped ${what}. The app showed her the ${newFlags.some((f) => RED_FLAGS[f].help === '911') ? '911' : '988'} step.`);
     }
     sendJson(res, 200, { item: logRow(row) });
   });
@@ -558,15 +565,16 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
 
   // Undo a whole med batch (all meds noted with one tap).
   route('POST', '/api/log/undo-batch', 'any', async (req, res, actor) => {
-    const { batchId } = await readJson(req);
-    const batch = clientId(batchId);
+    const { batchId, tappedAt } = await readJson(req);
+    const batch = clientId(batchId); // a whole batch, or one entry's own id
+    const undoneAt = Date.parse(tapTime(tappedAt));
     const who = enteredBy(actor);
-    const rows = all("SELECT * FROM log_entries WHERE client_id LIKE ? ESCAPE '\\' AND removed_at IS NULL",
-      `${batch.replace(/[\\%_]/g, (c) => `\\${c}`)}:%`);
+    const rows = all("SELECT * FROM log_entries WHERE (client_id = ? OR client_id LIKE ? ESCAPE '\\') AND removed_at IS NULL",
+      batch, `${batch.replace(/[\\%_]/g, (c) => `\\${c}`)}:%`);
     for (const before of rows) {
       const mine = before.entered_by_kind === who.kind && before.entered_by_id === who.id;
-      const age = Date.now() - Date.parse(before.created_at);
-      const todaysDose = before.type === 'med' && Date.parse(before.at) >= pillDayStart(Date.now(), homeTimeZone());
+      const age = undoneAt - Date.parse(before.created_at);
+      const todaysDose = before.type === 'med' && Date.parse(before.at) >= pillDayStart(undoneAt, homeTimeZone());
       if (!actor.canEdit && (!mine || (!todaysDose && age > (UNDO_MINUTES + 1) * 60_000))) throw new HttpError(403, 'Dad or Tony can fix this one.');
     }
     for (const before of rows) {
@@ -729,39 +737,51 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
     const rows = all(`SELECT * FROM notes WHERE removed_at IS NULL AND merged_into IS NULL AND private = 0
       ORDER BY created_at DESC, id DESC`);
     sendJson(res, 200, { items: rows.map((n) => ({
-      id: n.id, kind: n.kind, text: n.text, askedAt: n.asked_at, createdAt: n.created_at,
+      id: n.id, clientId: n.client_id, kind: n.kind, text: n.text, askedAt: n.asked_at, createdAt: n.created_at,
       ...(n.show_answer && n.answer ? { answer: n.answer } : {}),
     })) });
   });
+
+  // A note is named by its number, or by its own id if it was written offline.
+  const NOTE = '(\\d+|n-[a-z0-9]{8,60})';
+  function noteOf(match) {
+    if (/^\d+$/.test(match[1])) return mustGet('notes', idOf(match), 'note');
+    const row = one('SELECT * FROM notes WHERE client_id = ?', match[1]);
+    if (!row) throw new HttpError(404, 'No such note.');
+    return row;
+  }
 
   route('POST', '/api/notes', 'any', async (req, res, actor) => {
     const body = await readJson(req);
     const kind = body.kind === 'question' ? 'question' : 'note';
     const t = text(body.text, 2000, { required: true, label: 'The note' });
-    const { lastInsertRowid } = run('INSERT INTO notes (kind, text) VALUES (?, ?)', kind, t);
+    const cid = body.clientId == null ? null : clientId(body.clientId);
+    const already = cid && one('SELECT id FROM notes WHERE client_id = ?', cid);
+    if (already) return sendJson(res, 200, { id: already.id });
+    const { lastInsertRowid } = run('INSERT INTO notes (kind, text, client_id, created_at) VALUES (?, ?, ?, ?)', kind, t, cid, tapTime(body.tappedAt));
     const after = mustGet('notes', Number(lastInsertRowid), 'note');
     audit(actor, { entity: 'note', entityId: after.id, action: 'create', after });
     sendJson(res, 200, { id: after.id });
   });
 
-  route('PUT', /^\/api\/notes\/(\d+)$/, 'any', async (req, res, actor, url, match) => {
-    const before = mustGet('notes', idOf(match), 'note');
+  route('PUT', new RegExp(`^/api/notes/${NOTE}$`), 'any', async (req, res, actor, url, match) => {
+    const before = noteOf(match);
     const t = text((await readJson(req)).text, 2000, { required: true, label: 'The note' });
     run('UPDATE notes SET text = ? WHERE id = ?', t, before.id);
     audit(actor, { entity: 'note', entityId: before.id, action: 'update', before, after: mustGet('notes', before.id, 'note') });
     sendJson(res, 200, { ok: true });
   });
 
-  route('POST', /^\/api\/notes\/(\d+)\/asked$/, 'any', async (req, res, actor, url, match) => {
-    const before = mustGet('notes', idOf(match), 'note');
-    const { asked } = await readJson(req);
-    run('UPDATE notes SET asked_at = ? WHERE id = ?', asked ? nowIso() : null, before.id);
+  route('POST', new RegExp(`^/api/notes/${NOTE}/asked$`), 'any', async (req, res, actor, url, match) => {
+    const before = noteOf(match);
+    const { asked, tappedAt } = await readJson(req);
+    run('UPDATE notes SET asked_at = ? WHERE id = ?', asked ? tapTime(tappedAt) : null, before.id);
     audit(actor, { entity: 'note', entityId: before.id, action: asked ? 'asked' : 'not-asked', before, after: mustGet('notes', before.id, 'note') });
     sendJson(res, 200, { ok: true });
   });
 
-  route('DELETE', /^\/api\/notes\/(\d+)$/, 'any', (req, res, actor, url, match) => {
-    const before = mustGet('notes', idOf(match), 'note');
+  route('DELETE', new RegExp(`^/api/notes/${NOTE}$`), 'any', (req, res, actor, url, match) => {
+    const before = noteOf(match);
     run('UPDATE notes SET removed_at = ? WHERE id = ?', nowIso(), before.id);
     audit(actor, { entity: 'note', entityId: before.id, action: 'remove', before, after: mustGet('notes', before.id, 'note') });
     sendJson(res, 200, { ok: true });
@@ -808,8 +828,8 @@ export function registerTools({ route, db, readJson, sendJson, HttpError, audit,
   route('POST', /^\/api\/todos\/(\d+)\/done$/, 'any', async (req, res, actor, url, match) => {
     const before = mustGet('todos', idOf(match), 'item');
     if (!actor.canEdit && !before.shared) throw new HttpError(404, 'No such item.');
-    const { done } = await readJson(req);
-    run('UPDATE todos SET done_at = ?, done_by = ? WHERE id = ?', done ? nowIso() : null, done ? actor.name : null, before.id);
+    const { done, tappedAt } = await readJson(req);
+    run('UPDATE todos SET done_at = ?, done_by = ? WHERE id = ?', done ? tapTime(tappedAt) : null, done ? actor.name : null, before.id);
     const after = mustGet('todos', before.id, 'item');
     audit(actor, { entity: 'todo', entityId: before.id, action: done ? 'done' : 'not-done', before, after });
     sendJson(res, 200, { item: todoOut(after) });

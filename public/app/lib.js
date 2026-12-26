@@ -1,9 +1,10 @@
-// Shared helpers: talking to the server, the offline tap queue, times in the house's time zone,
-// and a tiny DOM builder (no inline HTML, so personal data is never parsed as markup).
-
-const QUEUE_KEY = 'ac-queue';
+// Shared helpers: talking to the server, times in the house's time zone, and a tiny DOM builder
+// (no inline HTML, so personal data is never parsed as markup). Offline use is in offline.js.
 
 export class Offline extends Error {}
+
+// Set by offline.js: whether this is the tablet, and what to do when a request does or doesn't get through.
+export const net = { tablet: false, onOk() {}, onDown() {} };
 
 // Every request gives up after a while. On a WiFi that is connected but not getting through,
 // a request can otherwise hang for minutes, and every button that loads something looks dead.
@@ -16,83 +17,32 @@ export function timeoutSignal(ms) {
   return c.signal;
 }
 
-export async function api(path, { method = 'GET', body, timeoutMs = API_TIMEOUT_MS } = {}) {
+export async function api(path, { method = 'GET', body, timeoutMs = API_TIMEOUT_MS, asMom = false, quiet = false } = {}) {
   let res;
   let data;
   try {
     const signal = timeoutSignal(timeoutMs);
     res = await fetch(path, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : {},
+      headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        // The tablet keeps its own copy, so the service worker stays out of the way. 'mom' asks the
+        // server for Mom's view even while caregiver mode is open.
+        ...(net.tablet ? { 'X-AC-Tablet': asMom ? 'mom' : 'care' } : {}),
+      },
       body: body ? JSON.stringify(body) : undefined,
       cache: 'no-store',
       signal,
     });
     data = await res.json().catch(() => ({}));
   } catch {
+    if (!quiet) net.onDown();
     throw new Offline('The tablet is offline right now.');
   }
+  if (![502, 503, 504].includes(res.status)) net.onOk();
   if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong.'), { status: res.status, data });
   return data;
 }
-
-// ---------------- taps that must not be lost ----------------
-// Meds, check-ins, and lifelines are saved even when WiFi is down: they wait here and are sent
-// later. Each carries its own id and time, so sending twice never logs twice.
-function readQueue() {
-  try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch { return []; }
-}
-function writeQueue(q) { localStorage.setItem(QUEUE_KEY, JSON.stringify(q)); }
-
-export async function tap(path, body) {
-  const item = { path, body: { ...body, at: body.at || new Date().toISOString() } };
-  try {
-    return await api(path, { method: 'POST', body: item.body });
-  } catch (err) {
-    if (!(err instanceof Offline)) throw err;
-    writeQueue([...readQueue(), item]);
-    return { queued: true };
-  }
-}
-
-// Undo a med batch. If it never left the tablet, just drop it from the queue.
-export async function undoBatch(batchId) {
-  const q = readQueue();
-  const left = q.filter((i) => i.body.batchId !== batchId);
-  if (left.length !== q.length) { writeQueue(left); return; }
-  await api('/api/log/undo-batch', { method: 'POST', body: { batchId } });
-}
-
-export async function undoEntry(entryId, clientId) {
-  const q = readQueue();
-  const left = q.filter((i) => i.body.clientId !== clientId);
-  if (left.length !== q.length) { writeQueue(left); return; }
-  await api(`/api/log/${entryId}/undo`, { method: 'POST', body: {} });
-}
-
-let flushing = false;
-export async function flushQueue() {
-  if (flushing) return;
-  flushing = true;
-  try {
-    let q = readQueue();
-    while (q.length) {
-      try {
-        await api(q[0].path, { method: 'POST', body: q[0].body });
-      } catch (err) {
-        if (err instanceof Offline) break;
-        // The server refused it (for example, a medicine since removed). Drop it, don't loop.
-        console.warn('Dropped a queued tap:', err.message);
-      }
-      q = readQueue().slice(1);
-      writeQueue(q);
-    }
-  } finally {
-    flushing = false;
-  }
-}
-
-export function pendingCount() { return readQueue().length; }
 
 export function newId(prefix) {
   const r = crypto.getRandomValues(new Uint8Array(9));

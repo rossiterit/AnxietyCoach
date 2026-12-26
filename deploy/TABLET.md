@@ -61,3 +61,26 @@ If Balance was set up on the tablet earlier, you can tidy up (optional, any time
 The navigation bar Buttons setting can stay as it is.
 
 **Check:** Help me feel calmer > A Balance meditation shows the phone steps and **I did this**. Tap it, and Dad's phone shows "Lifeline: A Balance meditation" in today's log.
+
+## 7. Working without WiFi
+
+The tablet keeps its own copy of Mom's side of the app, so it opens and works anywhere. The copy refreshes at each wake on WiFi. In Fully's Settings (use the search at the top), check once:
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| Wait for Network Connection | **Off** | If on, Fully won't open the app after a restart until there's a connection |
+| Load Error URL on Disconnection, Custom Error URL | Off / empty | Would replace the app with an error page |
+| Auto Reload on Screen On, Network Reconnect, Internet Reconnect | Off | The app catches up by itself, without losing her place |
+| Delete Cache, Webstorage, Cookies on Auto Reload | Off | These would erase the copy, unsent taps, or the pairing |
+
+**Check (do this at home before relying on it):**
+1. On WiFi, wake the tablet, wait half a minute, and open **Doctor's mode**. The small print under Current medicines says "Ready to use without WiFi: copy saved today at …".
+2. Turn WiFi off (leave kiosk mode, swipe down) and **restart the tablet**. The app should open to Home with "No WiFi. Everything here still works."
+3. Open Doctor's mode: the medicines show, with the date of the saved copy. Open Today's pills, check a box, and uncheck it.
+4. Turn WiFi back on. Within a minute the note disappears.
+
+**Before an appointment:** wake the tablet at home on WiFi for half a minute, so the copy is fresh.
+
+**Or use a phone's hotspot:** join the tablet to the phone's hotspot once at home, and it can rejoin whenever the hotspot is on. Guest WiFi at an office often needs a sign-in page, which kiosk mode won't show; the saved copy or a hotspot is easier.
+
+If the tablet is lost: Caregiver > Tablets > **Remove**. The copy is erased the next time it connects, or after 14 days without a connection.

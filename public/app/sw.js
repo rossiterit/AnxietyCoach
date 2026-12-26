@@ -4,7 +4,8 @@
 const BUILD = __BUILD__;
 const ASSETS = __ASSETS__;
 const CACHE = `anxietycoach-${BUILD}`;
-const API_CACHE = 'anxietycoach-api';
+const API_CACHE = 'anxietycoach-api';   // phones only; the tablet keeps its own copy, below
+const SAVED = 'ac-saved';               // the tablet's offline copy (offline.js)
 // Read-only answers kept for offline use. Writes always go to the network.
 const OFFLINE_API = ['/api/home', '/api/meds', '/api/lifelines', '/api/contacts', '/api/checkin/choices', '/api/notes', '/api/log', '/api/todos', '/api/meds/today'];
 
@@ -20,7 +21,7 @@ self.addEventListener('message', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     for (const key of await caches.keys()) {
-      if (key !== CACHE && key !== API_CACHE) await caches.delete(key);
+      if (![CACHE, API_CACHE, SAVED].includes(key)) await caches.delete(key);
     }
     await self.clients.claim();
   })());
@@ -32,7 +33,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  if (OFFLINE_API.includes(url.pathname)) {
+  if (OFFLINE_API.includes(url.pathname) && !req.headers.has('X-AC-Tablet')) {
     // Network first, cached copy if WiFi is down.
     event.respondWith((async () => {
       // Give up on a stuck connection after a few seconds and use the saved copy.
