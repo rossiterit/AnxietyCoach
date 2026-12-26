@@ -356,7 +356,7 @@ export function careScreens(ctx) {
       const box = h('input', { type: 'checkbox', id: `med-slot-${k}`, value: k, checked: slotsNow.includes(k) });
       return { k, box, el: h('label.check-line', box, ` ${label}`) };
     });
-    const careNote = field('Notes for Dad and Tony (Mom never sees these)', val('careNote', 'care_note'), { id: 'med-care-note', textarea: true, rows: 2, max: 2000 });
+    const careNote = field("Notes for Dad and Tony (not on Mom's screens)", val('careNote', 'care_note'), { id: 'med-care-note', textarea: true, rows: 2, max: 2000 });
 
     // The "how often" plan (times a day, hours apart) is no longer on this form (Tony, 12-13);
     // limits already set, like alprazolam's 6 hours, are kept because the form doesn't send them.
@@ -570,7 +570,7 @@ export function careScreens(ctx) {
       h('h1', 'Anxiety scale and sleep'),
       h('div.card.panel', { dataset: { ac: 'ac-slate' } },
         h('h2', 'GAD-7 (weekly)'),
-        h('p.muted.small', 'Total 0 to 21. Standard ranges: 0-4 minimal, 5-9 mild, 10-14 moderate, 15-21 severe. Mom does not see her score.'),
+        h('p.muted.small', "Total 0 to 21. Standard ranges: 0-4 minimal, 5-9 mild, 10-14 moderate, 15-21 severe. Her score isn't on Mom's screens."),
         scored.length
           ? h('ul.log-list', scored.map((e) => h('li.log-item',
             h('span.log-time', fmtDay(e.at)),

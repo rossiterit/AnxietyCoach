@@ -22,7 +22,7 @@ const state = {
 };
 
 // ---------------- API ----------------
-// Gives up after API_TIMEOUT_MS, like lib.js's api, so a stuck WiFi can't freeze the PIN pad,
+// Gives up after API_TIMEOUT_MS, like lib.js's api, so a stuck WiFi can't freeze caregiver mode,
 // the return to home, or the update check.
 async function api(path, { method = 'GET', body } = {}) {
   let res;
@@ -61,6 +61,7 @@ const TITLES = {
   feeling: 'Check In',
   question: 'I have a question',
   calmer: 'Help me feel calmer',
+  opening: 'Caregiver',
 };
 
 function clone(id) {
@@ -78,7 +79,7 @@ const SCREENS = {
   ...momScreens(ctx),
   ...careScreens(ctx),
   ...doctorScreens(ctx),
-  pin: renderPin,
+  opening: openCaregiver,
   caregiver: renderCaregiver,
   soon: ({ title } = {}) => {
     const frag = clone('t-soon');
@@ -86,7 +87,7 @@ const SCREENS = {
     return frag;
   },
 };
-const CAREGIVER_SCREENS = new Set(['pin', 'caregiver', 'carehome']);
+const CAREGIVER_SCREENS = new Set(['opening', 'caregiver', 'carehome']);
 let renderSeq = 0;
 
 function isCaregiverHome() {
@@ -134,8 +135,8 @@ screenEl.addEventListener('click', (e) => {
 document.getElementById('get-help').addEventListener('click', () => show('help'));
 document.getElementById('home-btn').addEventListener('click', () => show('home'));
 document.getElementById('caregiver').addEventListener('click', () => {
-  // Signed-in caregivers (Dad's phone, Tony) go straight in; the tablet asks for the PIN.
-  if (state.me?.canEdit) { state.viewAsMom = false; show('carehome'); } else show('pin');
+  // Signed-in caregivers (Dad's phone, Tony) go straight in; the tablet opens caregiver mode first.
+  if (state.me?.canEdit) { state.viewAsMom = false; show('carehome'); } else show('opening');
 });
 document.getElementById('view-banner-back').addEventListener('click', () => {
   state.viewAsMom = false;
@@ -176,41 +177,15 @@ async function loadHome() {
   }
 }
 
-// ---------------- caregiver PIN (tablet) ----------------
-function renderPin() {
-  const frag = clone('t-pin');
-  const dots = slot(frag, 'dots');
-  const pad = slot(frag, 'keypad');
-  const msg = slot(frag, 'msg');
-  let entered = '';
-  const update = () => { dots.textContent = '•'.repeat(entered.length); };
-  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Clear', '0', 'Enter'];
-  for (const k of keys) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.textContent = k;
-    if (k.length > 1) b.className = 'wide';
-    b.addEventListener('click', async () => {
-      msg.classList.add('hidden');
-      if (k === 'Clear') entered = '';
-      else if (k === 'Enter') {
-        try {
-          await api('/api/caregiver/pin', { method: 'POST', body: { pin: entered } });
-          await refreshMe();
-          state.viewAsMom = false;
-          show('carehome');
-          return;
-        } catch (err) {
-          entered = '';
-          msg.textContent = err.message;
-          msg.classList.remove('hidden');
-        }
-      } else if (entered.length < 8) entered += k;
-      update();
-    });
-    pad.append(b);
-  }
-  return frag;
+// ---------------- opening caregiver mode (tablet) ----------------
+async function openCaregiver() {
+  const seq = renderSeq;
+  await api('/api/caregiver/open', { method: 'POST', body: {} });
+  await refreshMe();
+  if (seq !== renderSeq) return leaveCaregiver(); // she tapped something else while it was opening
+  if (!state.me?.canEdit) throw new Error('Caregiver mode did not open. Try again in a minute.');
+  state.viewAsMom = false;
+  return show('carehome');
 }
 
 // ---------------- caregiver panel ----------------
@@ -256,11 +231,6 @@ function renderCaregiver() {
         big.textContent = code;
         el.append(big, `Enter this on the tablet at /pair before ${new Date(expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. It works once.`);
         el.classList.remove('hidden', 'warn');
-      } else if (action === 'save-pin') {
-        await api('/api/settings/caregiver-pin', { method: 'PUT', body: { pin: root.querySelector('#pin-input').value } });
-        root.querySelector('#pin-input').value = '';
-        note('settings-msg', 'Caregiver PIN updated.');
-        loadHistory(root);
       } else if (action === 'save-idle') {
         const minutes = Number(root.querySelector('#idle-input').value);
         await api('/api/settings/idle-reset', { method: 'PUT', body: { minutes } });

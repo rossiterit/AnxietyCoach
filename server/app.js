@@ -9,7 +9,7 @@ import { registerCalendar } from './calendar.js';
 import { telegramNotifier } from './notify.js';
 import { resendMailer } from './mail.js';
 import {
-  hashSecret, verifySecret, newToken, sha256, newPairingCode, verifyTotp,
+  verifySecret, newToken, sha256, newPairingCode, verifyTotp,
   isLockedOut, recordFailure, clearFailures,
 } from './security.js';
 
@@ -258,21 +258,12 @@ export function createApp({ db, config }) {
     sendJson(res, 200, { ok: true, build: config.buildId });
   });
 
-  // Caregiver PIN on the tablet: opens editing for a short time.
-  route('POST', '/api/caregiver/pin', 'any', async (req, res, actor) => {
-    if (actor.kind !== 'device') throw new HttpError(400, 'Only the tablet uses the PIN.');
-    const { pin = '' } = await readJson(req);
-    const bucket = `pin:${actor.deviceId}`;
-    if (isLockedOut(db, bucket)) return sendJson(res, 429, { error: 'Too many tries. Please wait 15 minutes.' });
-    const stored = getSetting(db, 'caregiver_pin_hash');
-    if (!stored) return sendJson(res, 409, { error: 'No caregiver PIN is set yet. Tony can set one.' });
-    if (!verifySecret(String(pin), stored)) {
-      recordFailure(db, bucket);
-      return sendJson(res, 401, { error: 'That PIN did not match.' });
-    }
-    clearFailures(db, bucket);
+  // Caregiver button on the tablet: opens editing for a short time. No PIN (Tony, 12-26);
+  // the time limit still returns the tablet to Mom's side if someone walks away.
+  route('POST', '/api/caregiver/open', 'any', (req, res, actor) => {
+    if (actor.kind !== 'device') throw new HttpError(400, 'Only the tablet uses this.');
     createSession(res, { kind: 'pin', deviceId: actor.deviceId, minutes: config.caregiverPinMinutes });
-    audit({ ...actor, name: `Caregiver on ${actor.name}` }, { entity: 'session', action: 'caregiver-pin' });
+    audit({ ...actor, name: `Caregiver on ${actor.name}` }, { entity: 'session', action: 'caregiver-open' });
     sendJson(res, 200, { ok: true });
   });
 
@@ -330,13 +321,6 @@ export function createApp({ db, config }) {
     db.prepare('UPDATE devices SET revoked_at = ? WHERE id = ?').run(nowIso(), id);
     db.prepare('DELETE FROM sessions WHERE device_id = ?').run(id);
     audit(actor, { entity: 'device', entityId: id, action: 'revoked', before: { name: device.name } });
-    sendJson(res, 200, { ok: true });
-  });
-
-  route('PUT', '/api/settings/caregiver-pin', 'admin', async (req, res, actor) => {
-    const { pin = '' } = await readJson(req);
-    if (!/^\d{4,8}$/.test(String(pin))) throw new HttpError(400, 'The PIN should be 4 to 8 digits.');
-    setSetting(db, actor, 'caregiver_pin_hash', hashSecret(String(pin)), { secret: true });
     sendJson(res, 200, { ok: true });
   });
 

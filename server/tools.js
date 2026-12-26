@@ -1,5 +1,5 @@
 // Phase 2: Mom's daily tools. Meds, the shared log, check-ins, lifelines, her notes, and phone numbers.
-// Access levels: 'any' = the tablet, Dad, or Tony; 'edit' = caregiver PIN on the tablet, Dad, or Tony.
+// Access levels: 'any' = the tablet, Dad, or Tony; 'edit' = caregiver mode on the tablet, Dad, or Tony.
 import { getSetting, setSetting, nowIso } from './db.js';
 
 export const UNDO_MINUTES = 2;          // how long Mom can undo her own tap
