@@ -73,17 +73,6 @@
     </section>
   </template>
 
-  <template id="t-pin">
-    <section class="wrap page pin">
-      <h1>Caregiver</h1>
-      <p class="lead">Enter the caregiver PIN.</p>
-      <div class="pin-dots" data-slot="dots" aria-live="polite"></div>
-      <div class="keypad" data-slot="keypad"></div>
-      <div class="note warn hidden" data-slot="msg" role="alert"></div>
-      <button class="btn btn-secondary back" data-go="home">Cancel</button>
-    </section>
-  </template>
-
   <template id="t-caregiver">
     <section class="wrap page caregiver">
       <div class="tag" data-slot="who"></div>
@@ -112,9 +101,6 @@
 
       <div class="card panel admin-only hidden" data-ac="ac-plum">
         <h2>Tablet settings</h2>
-        <label for="pin-input">New caregiver PIN (4 to 8 digits)</label>
-        <input id="pin-input" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password">
-        <button class="btn btn-secondary" data-action="save-pin">Set PIN</button>
         <label for="idle-input">Return to the home screen after this many idle minutes</label>
         <input id="idle-input" type="number" min="2" max="120">
         <button class="btn btn-secondary" data-action="save-idle">Save</button>

@@ -78,16 +78,6 @@ body:not([data-screen="home"]) .net-note { display: none; }
   background: var(--ac); border-radius: 12px; padding: .1rem .8rem;
 }
 
-/* PIN pad */
-.pin-dots { font-size: 2rem; letter-spacing: .5em; min-height: 2.4rem; }
-.keypad { display: grid; grid-template-columns: repeat(3, 5rem); gap: .5rem; margin: .5rem 0; }
-.keypad button {
-  font: inherit; font-size: 1.7rem; height: 3.3rem; border-radius: 16px;
-  border: 2px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer;
-}
-.keypad button:active { background: var(--lift); }
-.keypad .wide { font-size: 1rem; }
-
 /* Caregiver panels */
 .caregiver .panel { margin: 1rem 0; }
 .caregiver .panel h2 { font-size: 1.3rem; margin-bottom: .3rem; }

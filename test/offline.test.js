@@ -5,7 +5,7 @@ import http from 'node:http';
 import { applyLog, applyNotes, todayFrom, choicesFrom, calendarFrom, medsFrom } from '../public/app/overlay.js';
 import { openMemoryDb } from '../server/db.js';
 import { createApp } from '../server/app.js';
-import { hashSecret, sha256 } from '../server/security.js';
+import { sha256 } from '../server/security.js';
 
 const NOON = Date.parse('2026-12-26T17:00:00Z'); // noon in New York
 const med = (id, extra = {}) => ({ id, name: `Med ${id}`, dose: '1 mg', limits: {}, lastTaken: null, recentTaken: [], takenToday: [], ...extra });
@@ -74,7 +74,6 @@ async function setup() {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   db.prepare("INSERT INTO users (username, display_name, role, password_hash) VALUES ('t','Tony','admin','x')").run();
   db.prepare("INSERT INTO pairing_codes (code_hash, device_name, created_by, expires_at) VALUES (?, 'Tablet', 1, ?)").run(sha256('111111'), new Date(Date.now() + 9e5).toISOString());
-  db.prepare("INSERT INTO settings (key, value) VALUES ('caregiver_pin_hash', ?)").run(hashSecret('4821'));
   db.prepare("INSERT INTO medications (name, dose, slots, care_note) VALUES ('Testamine', '1 mg', 'morning', 'secret')").run();
   const jar = {};
   const req = async (path, body, { method = body ? 'POST' : 'GET', headers = {} } = {}) => {
@@ -141,9 +140,9 @@ test('an offline note saves once and can be changed by its own id', async () => 
   close();
 });
 
-test("Mom's view leaves out caregiver notes even while a PIN is open", async () => {
+test("Mom's view leaves out caregiver notes even while caregiver mode is open", async () => {
   const { req, close } = await setup();
-  await req('/api/caregiver/pin', { pin: '4821' });
+  await req('/api/caregiver/open', {});
   assert.equal((await req('/api/meds')).json.items[0].care_note, 'secret');
   assert.equal((await req('/api/meds', null, { headers: { 'X-AC-Tablet': 'mom' } })).json.items[0].care_note, undefined);
   close();

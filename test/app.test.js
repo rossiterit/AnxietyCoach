@@ -134,20 +134,22 @@ test('tablet pairs once with a code, opens without a login, and can be revoked',
   assert.equal((await tablet('/')).status, 302);
 });
 
-test('caregiver PIN opens editing on the tablet, and exit closes it', async () => {
+test('the Caregiver button opens editing on the tablet without a PIN, and exit closes it', async () => {
   const tony = await signInTony();
-  assert.equal((await tony('/api/settings/caregiver-pin', { method: 'PUT', body: { pin: '12' } })).status, 400);
-  assert.equal((await tony('/api/settings/caregiver-pin', { method: 'PUT', body: { pin: '4821' } })).status, 200);
   const { json: { code } } = await tony('/api/devices/pairing-code', { method: 'POST', body: { name: 'Tablet 2' } });
   const tablet = browser();
   await tablet('/api/pair', { method: 'POST', body: { code } });
 
-  assert.equal((await tablet('/api/caregiver/pin', { method: 'POST', body: { pin: '0000' } })).status, 401);
-  assert.equal((await tablet('/api/caregiver/pin', { method: 'POST', body: { pin: '4821' } })).status, 200);
+  // Until it is opened, the tablet is on Mom's side and can't edit.
+  assert.equal((await tablet('/api/me')).json.canEdit, false);
+  assert.equal((await tablet('/api/settings/greeting', { method: 'PUT', body: { value: 'No' } })).status, 403);
+  // Someone who isn't on a paired tablet can't open it.
+  assert.equal((await browser()('/api/caregiver/open', { method: 'POST', body: {} })).status, 401);
+  assert.equal((await tablet('/api/caregiver/open', { method: 'POST', body: {} })).status, 200);
   assert.equal((await tablet('/api/me')).json.canEdit, true);
   assert.equal((await tablet('/api/settings/greeting', { method: 'PUT', body: { value: 'Hello, love' } })).status, 200);
   assert.equal((await tablet('/api/home')).json.greeting, 'Hello, love');
-  // Even with the PIN, the tablet cannot do Tony-only things.
+  // Even in caregiver mode, the tablet cannot do Tony-only things.
   assert.equal((await tablet('/api/devices')).status, 403);
 
   await tablet('/api/caregiver/exit', { method: 'POST', body: {} });
@@ -160,8 +162,6 @@ test('every change is in the history with who made it, and secrets are hidden', 
   const greeting = items.find((i) => i.entity_id === 'greeting' && i.actor_name.startsWith('Caregiver on'));
   assert.ok(greeting, 'tablet caregiver edit recorded');
   assert.equal(JSON.parse(greeting.after_json), 'Hello, love');
-  const pin = items.find((i) => i.entity_id === 'caregiver_pin_hash');
-  assert.equal(JSON.parse(pin.after_json), '(hidden)');
   assert.ok(items.some((i) => i.action === 'revoked'));
 });
 

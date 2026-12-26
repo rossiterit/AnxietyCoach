@@ -8,16 +8,16 @@ Requested by Tony, 12-26: the tablet should work away from WiFi, for example to 
 - Yesterday's saved pill list could show yesterday's doses as today's.
 - A queued tap was thrown away if the server answered with a passing error (for example 502 during a deploy).
 - Taps more than 48 hours old were logged at the time they were sent, not the time she tapped.
-- Data saved while a caregiver PIN was open could show on Mom's screens offline.
+- Data saved while caregiver mode was open could show on Mom's screens offline.
 
 ## Decisions (Claude's recommendations, told to Tony 12-26; change any of them)
-1. **Works offline:** Doctor's mode, Today's pills, Check In, lifelines, My medical plan, notes and questions, to-dos, My log, Panic. **Needs WiFi:** the caregiver PIN and all editing.
+1. **Works offline:** Doctor's mode, Today's pills, Check In, lifelines, My medical plan, notes and questions, to-dos, My log, Panic. **Needs WiFi:** the Caregiver button and all editing.
 2. **Freshness:** the tablet saves a copy of Mom's side of the app at each wake, every 15 minutes in use, and when WiFi returns. 90 days of log. It can't refresh while the screen is off.
 3. **Showing it:** Doctor's mode offline says when the copy was saved, and warns more strongly after 24 hours. Home shows one quiet line, "No WiFi. Everything here still works." Today's pills adds that doses noted on Dad's phone since then don't show.
 4. **Red flags:** the 911 or 988 step shows right away. If the check-in couldn't be sent, the screen asks her to tell someone near her. The Telegram goes out when WiFi returns, marked late, with the time she tapped.
 5. **Privacy:** the copy erases itself after 14 days without reaching the server, and when the tablet is removed under Caregiver > Tablets and next connects. Panic numbers and unsent entries survive the 14-day erase; removal erases everything.
    - The copy is not separately encrypted. The key would have to sit on the same tablet, so it would add no real protection. Whoever holds the unlocked tablet can already open Mom's side of the app.
-   - Caregiver-only notes and pill counts are never in the copy: the server answers these requests as Mom, even while a PIN is open.
+   - Caregiver-only notes and pill counts are never in the copy: the server answers these requests as Mom, even while caregiver mode is open.
 
 ## How it works
 - `public/app/offline.js`: the saved copy (Cache Storage, `ac-saved`) and a journal of taps (localStorage, `ac-queue`). Every tap is written to the journal before it is sent, and stays there until a copy that includes it has been saved.

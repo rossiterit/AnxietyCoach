@@ -27,7 +27,7 @@ From the design doc's Decisions table (2026-12-10): web app in Fully Kiosk Brows
 
 1. **Welcome and home are one screen.** Time-of-day greeting ("Good evening") and an editable welcome line at the top, the four choices below. One fewer tap for Mom.
 2. **Idle return to home after 10 minutes** without a touch, in addition to every wake. Tony can change it (2 to 120 minutes) in Caregiver > Tablet settings.
-3. **Caregiver PIN opens editing for 15 minutes** on the tablet, and closes at Done or the next wake.
+3. **The Caregiver button opens editing for 15 minutes** on the tablet, and closes at Done or the next wake. (It asked for a PIN until 12-26, when Tony removed it.)
 4. **Get help screen ships now** with the design doc's four situations and standard 911/988 wording. Her doctor's number joins it in Phase 2, when contacts are built.
 5. **The four tools say "This part is still being set up"** until Phases 2 and 3 fill them.
 6. **Dad signs in with a password only** (no two-factor), and stays signed in on his phone for 90 days from last use.

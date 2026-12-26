@@ -27,7 +27,7 @@ export async function api(path, { method = 'GET', body, timeoutMs = API_TIMEOUT_
       headers: {
         ...(body ? { 'Content-Type': 'application/json' } : {}),
         // The tablet keeps its own copy, so the service worker stays out of the way. 'mom' asks the
-        // server for Mom's view even while a caregiver PIN is open.
+        // server for Mom's view even while caregiver mode is open.
         ...(net.tablet ? { 'X-AC-Tablet': asMom ? 'mom' : 'care' } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,

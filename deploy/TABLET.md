@@ -34,7 +34,7 @@ If a setting has moved, use the search at the top of Fully's Settings.
 
 ## 4. Pair the tablet with the server
 
-1. On your laptop or phone, sign in at `https://care.gotkapp.com`, tap **Caregiver**, then **Create pairing code** with the name "Mom's tablet". While you're there, set the **caregiver PIN** under Tablet settings. The tablet's Caregiver button won't work until one is set.
+1. On your laptop or phone, sign in at `https://care.gotkapp.com`, tap **Caregiver**, then **Create pairing code** with the name "Mom's tablet".
 2. On the tablet, Fully opens the sign-in page. Tap **Setting up the tablet? Pair it here.** and enter the 6-digit code within 15 minutes.
 3. The tablet opens the home screen. From now on it opens straight to the app; no sign-in screens reach Mom.
 
@@ -44,7 +44,7 @@ If the tablet is lost or replaced: Caregiver > Tablets > **Remove**, then pair t
 
 - Lock and wake the tablet: it returns to the home screen.
 - Try the status bar, Home, Back and holding power: each does nothing or returns to the app. Restart (Fully menu > Device Management > Reboot): it starts straight into the app.
-- Tap **Caregiver**, enter the PIN, change the welcome message, tap **Done**. Wake again: the new message shows.
+- Tap **Caregiver** (it opens without a PIN), change the welcome message, tap **Done**. Wake again: the new message shows.
 - In your Caregiver > Tablets list, the tablet shows "last seen", battery, and "up to date".
 - Phase 1 done-test: from home, change the welcome message on your phone; lock and wake the tablet; it shows the new text.
 
